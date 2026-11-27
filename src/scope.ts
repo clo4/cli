@@ -1,5 +1,4 @@
 import type { Option, Spec, Subcommand } from "./types.js";
-import type { Token } from "./parse.js";
 import {
   ambiguousCommand,
   emptyCommand,
@@ -8,7 +7,7 @@ import {
   unknownCommand,
 } from "./errors.js";
 import type { DidYouMean } from "./errors.js";
-import { argAt, hasParse, maxArgs, minArgs } from "./args.js";
+import { hasParse, maxArgs, minArgs } from "./args.js";
 import { asArray } from "./util.js";
 
 /** The parser directives in effect for a command, with defaults filled in. */
@@ -64,6 +63,13 @@ export interface OptionForm {
   join: string | null;
 }
 
+/** What each name means at one command. See {@link CommandScope.names}. */
+interface Names {
+  options: Map<string, Option>;
+  refs: Map<string, Option>;
+  commands: Map<string, Subcommand>;
+}
+
 /**
  * What a name means at one command on a path: the options, subcommands,
  * directives and argument limits in effect there. It keeps the path, and
@@ -105,6 +111,8 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
     optionsMustPrecedeArguments: false,
     subcommandsMatchUniquePrefix: false,
   };
+  /** What each name means at the current command, or null until it's asked for. See {@link names}. */
+  private table: Names | null = null;
   /** Whether the current command has subcommands of its own or inherits any. */
   hasSubcommands = false;
   /** Whether an option in effect here is required. */
@@ -194,6 +202,7 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
 
   /** Take the argument limits, options and directives of `command`, the new current command. */
   private select(command: Spec | Subcommand): void {
+    this.table = null;
     this.hasSubcommands = command.subcommands !== undefined || this.inheritedSubcommands.length > 0;
     this.argsMin = minArgs(command.args);
     this.argsMax = maxArgs(command.args);
@@ -237,30 +246,95 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
   }
 
   /**
+   * What each name means here, worked out the first time it's asked for at
+   * this command. A name refers to one option: a local option wins over a
+   * persistent one, and a later option wins over an earlier one in the same
+   * list. A name enters one subcommand: the command's own first, then the
+   * inherited ones, nearest first. A nearer one takes a name one name at a
+   * time, so with an own `x` and an inherited `x`/`y`, the inherited one is
+   * still `y`.
+   */
+  private get names(): Names {
+    return (this.table ??= this.tabulate());
+  }
+
+  private tabulate(): Names {
+    const options = new Map<string, Option>();
+    const refs = new Map<string, Option>();
+    for (const option of this.persistent.concat(this.local)) {
+      const names = asArray(option.name);
+      for (let i = 0; i < names.length; i++) {
+        options.set(names[i], option);
+      }
+      if (option.ref !== undefined) {
+        refs.set(option.ref, option);
+      }
+    }
+    const commands = new Map<string, Subcommand>();
+    for (const command of this.reachable()) {
+      const names = asArray(command.name);
+      for (let i = 0; i < names.length; i++) {
+        if (!commands.has(names[i])) {
+          commands.set(names[i], command);
+        }
+      }
+    }
+    return { options, refs, commands };
+  }
+
+  /** The current command's own subcommands, then the inherited ones, nearest first. */
+  private reachable(): Subcommand[] {
+    const own: readonly Subcommand[] = this.command.subcommands ?? [];
+    return own.concat(this.inheritedSubcommands);
+  }
+
+  /** The option `name` refers to, if any. */
+  resolve(name: string): Option | null {
+    return this.names.options.get(name) ?? null;
+  }
+
+  /**
+   * The option in scope whose ref is `ref`, if any. An option with a ref
+   * shares a name with another option, so {@link resolve} may not find it by
+   * name.
+   */
+  withRef(ref: string): Option | null {
+    return this.names.refs.get(ref) ?? null;
+  }
+
+  /**
+   * The subcommand `word` names here, matched the way `matching` allows, or
+   * null. An exact name always wins. With `subcommandsMatchUniquePrefix`, a
+   * word that's a prefix of exactly one of the command's own names matches
+   * that command, unless `matching` is exact. A hidden or inherited command
+   * only matches its exact name, so it can't make a visible command's prefix
+   * ambiguous or take a prefix meant as an argument, and an empty word is no
+   * command's prefix.
+   */
+  subcommand(word: string, matching: SubcommandMatching): Subcommand | null {
+    const exact = this.names.commands.get(word);
+    if (exact !== undefined || !this.directives.subcommandsMatchUniquePrefix || matching.exactOnly) {
+      return exact ?? null;
+    }
+    const matches = prefixMatches(this.command.subcommands ?? [], word);
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  /**
    * The subcommands the next word can name, each with the names that still
-   * refer to it: the current command's own, then the inherited ones, nearest
-   * first. Hidden ones are included.
-   *
-   * A name a nearer subcommand takes is shadowed one name at a time, as it is
-   * for options. With an own `x` and an inherited `x`/`y`, the inherited one
-   * is still `y`. The other way would drop an inherited subcommand once any of
-   * its names is taken, and make the parser refuse its other names too. This
-   * way, a name that only one subcommand has keeps working.
+   * refer to it: the current command's own, with every name, then the
+   * inherited ones, nearest first, with the names nothing nearer takes.
+   * Hidden ones are included. An own name another own command takes first is
+   * a mistake in the spec, which the spec checks report.
    */
   subcommands(): LiveSubcommand[] {
-    const own = this.command.subcommands ?? [];
+    const own: readonly Subcommand[] = this.command.subcommands ?? [];
     const live = own.map((command) => ({ command, names: asArray(command.name) }));
-    if (this.inheritedSubcommands.length === 0) {
-      return live;
-    }
-    const taken = new Set(live.flatMap(({ names }) => names));
+    const commands = this.names.commands;
     for (const command of this.inheritedSubcommands) {
-      const names = asArray(command.name).filter((name) => !taken.has(name));
-      if (names.length > 0) {
+      const names = asArray(command.name).filter((name) => commands.get(name) === command);
+      if (names.length > 0 && !own.includes(command)) {
         live.push({ command, names });
-        for (const name of names) {
-          taken.add(name);
-        }
       }
     }
     return live;
@@ -277,22 +351,6 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
     return unmatchedReason(word, prefixOf, this.subcommands());
   }
 
-  /** The option `name` refers to, if any. */
-  resolve(name: string): Option | null {
-    const { local, persistent } = this;
-    for (let i = local.length - 1; i >= 0; i--) {
-      if (hasName(local[i].name, name)) {
-        return local[i];
-      }
-    }
-    for (let i = persistent.length - 1; i >= 0; i--) {
-      if (hasName(persistent[i].name, name)) {
-        return persistent[i];
-      }
-    }
-    return null;
-  }
-
   /**
    * The index on {@link path} of the command that defines `option`, an option
    * in effect here: the nearest one that lists it.
@@ -303,181 +361,17 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
   }
 
   /**
-   * The option in scope whose ref is `ref`, if any. An option with a ref
-   * shares a name with another option, so {@link resolve} may not find it by
-   * name.
-   */
-  withRef(ref: string): Option | null {
-    for (const option of this.local.concat(this.persistent)) {
-      if (option.ref === ref) {
-        return option;
-      }
-    }
-    return null;
-  }
-
-  /**
-   * The token `word` is here: the subcommand it names, the options it uses, or
-   * null for an argument or a value. `subcommands` says how the word can name
-   * a subcommand, or is null if it can't, and `options` says whether it can
-   * be an option. A subcommand wins over an option.
-   *
-   * The word names one of the current command's own subcommands, or else an
-   * inherited persistent one. An exact name always wins. With
-   * `subcommandsMatchUniquePrefix`, a word that's a prefix of exactly one of
-   * the command's own names matches that command, unless `exactOnly`. A hidden
-   * or inherited command only matches its exact name, so it can't make a
-   * visible command's prefix ambiguous or take a prefix meant as an argument,
-   * and an empty word is no command's prefix.
-   *
-   * A word written like an option whose first name refers to no option is
-   * still options, with a null option for that name. The parser reads it as
-   * an unknown option, or as a value if the open option has room for one.
-   */
-  token(
-    word: string,
-    subcommands: SubcommandMatching | null,
-    options: boolean,
-  ): Extract<Token, { kind: "subcommand" | "options" }> | null {
-    if (subcommands) {
-      const own = this.command.subcommands;
-      if (own) {
-        for (let i = 0; i < own.length; i++) {
-          if (hasName(own[i].name, word)) {
-            return { kind: "subcommand", command: own[i] };
-          }
-        }
-      }
-      if (this.inheritedSubcommands.length > 0 || this.directives.subcommandsMatchUniquePrefix) {
-        const command = this.otherSubcommand(word, subcommands.exactOnly);
-        if (command) {
-          return { kind: "subcommand", command };
-        }
-      }
-    }
-    if (!options) {
-      return null;
-    }
-    const { optionArgSeparators: separators, flagsArePosixNoncompliant: noncompliant } = this.directives;
-    const first = word.charCodeAt(0);
-    const isDoubleDash = first === 45 /* - */ && word.charCodeAt(1) === 45;
-
-    if (!noncompliant && word.length > 1 && (first === 45 || first === 43) /* + */ && !isDoubleDash) {
-      return this.shortOptions(word);
-    }
-
-    if (!noncompliant && !(word.length > 2 && isDoubleDash)) {
-      return null;
-    }
-    // A word like `--name` or `--name=value`, or any word when options
-    // aren't POSIX compliant. The separator that appears first splits it, so
-    // the value can contain the other separators. When two separators start
-    // at the same place, the longer one wins.
-    let separator = "";
-    let index = -1;
-    for (let i = 0; i < separators.length; i++) {
-      const candidate = separators[i];
-      const at = word.indexOf(candidate);
-      if (
-        at !== -1 &&
-        (index === -1 || at < index || (at === index && candidate.length > separator.length))
-      ) {
-        separator = candidate;
-        index = at;
-      }
-    }
-    const name = separator ? word.slice(0, index) : word;
-    const option = this.resolve(name);
-    // When options aren't POSIX compliant, no word looks like an option, so
-    // one that isn't an option is an argument.
-    if (!option && noncompliant) {
-      return null;
-    }
-    const attached =
-      option && separator ? { start: index + separator.length, separator, arg: argAt(option.args, 0) } : null;
-    return { kind: "options", uses: [{ option, name }], attached };
-  }
-
-  /**
-   * The inherited subcommand `word` names, or else the subcommand of the
-   * current command that `word` is a unique prefix of, when prefixes match.
-   * See {@link token}. It's a method of its own so that a cold parse of a
-   * spec without persistent subcommands or prefix matching doesn't compile it.
-   */
-  private otherSubcommand(word: string, exactOnly: boolean): Subcommand | null {
-    const inherited = this.inheritedSubcommands;
-    for (let i = 0; i < inherited.length; i++) {
-      if (hasName(inherited[i].name, word)) {
-        return inherited[i];
-      }
-    }
-    if (this.directives.subcommandsMatchUniquePrefix && !exactOnly) {
-      const matches = prefixMatches(this.command.subcommands ?? [], word);
-      if (matches.length === 1) {
-        return matches[0];
-      }
-    }
-    return null;
-  }
-
-  /**
-   * The token a word like `-abc`, `+x` or `-ovalue` is. See {@link token}.
-   * It's a method of its own so that a cold parse of a line without one
-   * doesn't compile it.
-   */
-  private shortOptions(word: string): Extract<Token, { kind: "options" }> {
-    const separators = this.directives.optionArgSeparators;
-    // A single dash or plus option takes the rest of the word as its value
-    // if it takes arguments and the first character after it isn't an option.
-    const leadingChar = word[0];
-    const dashOption = this.resolve(leadingChar);
-    if (dashOption?.args && !this.resolve(word.slice(0, 2))) {
-      return {
-        kind: "options",
-        uses: [{ option: dashOption, name: leadingChar }],
-        attached: { start: 1, separator: "", arg: argAt(dashOption.args, 0) },
-      };
-    }
-    // Otherwise it's chained short options. An option that takes arguments
-    // takes the rest of the word as its value, after a separator if one
-    // follows. So does an option without arguments that a separator follows,
-    // so that `-v=1` fails like `--verbose=1`, unless the next character is
-    // an option.
-    const uses: { option: Option | null; name: string }[] = [];
-    for (let char = 1; char < word.length; char++) {
-      const name = leadingChar + word[char];
-      const option = this.resolve(name);
-      uses.push({ option, name });
-      if (!option || char === word.length - 1) {
-        continue;
-      }
-      let separator = "";
-      for (let i = 0; i < separators.length; i++) {
-        if (word.startsWith(separators[i], char + 1)) {
-          separator = separators[i];
-          break;
-        }
-      }
-      if (option.args || (separator && !this.resolve(leadingChar + word[char + 1]))) {
-        return {
-          kind: "options",
-          uses,
-          attached: { start: char + separator.length + 1, separator, arg: argAt(option.args, 0) },
-        };
-      }
-    }
-    return { kind: "options", uses, attached: null };
-  }
-
-  /**
    * The options that can be used here, in definition order, each with the
    * forms of its live names: the names that still refer to it. Options with
    * every name shadowed are left out. Where the next word can name a
-   * subcommand, as `subcommands` says, a name that one matches is that
+   * subcommand, as `matching` says, a name that one matches is that
    * subcommand's.
    */
-  live(subcommands: SubcommandMatching | null = null): { local: LiveOption[]; persistent: LiveOption[] } {
-    return this.liveOptions(subcommands, true);
+  live(matching: SubcommandMatching | null = null): { local: LiveOption[]; persistent: LiveOption[] } {
+    return {
+      local: this.pick(this.local, matching, true),
+      persistent: this.pick(this.persistent, matching, true),
+    };
   }
 
   /**
@@ -485,55 +379,34 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
    * {@link live} ones that aren't hidden, without the names a subcommand takes.
    */
   visible(): { local: LiveOption[]; persistent: LiveOption[] } {
-    return this.liveOptions(this.hasSubcommands ? anyName : null, false);
+    const matching = this.hasSubcommands ? anyName : null;
+    return {
+      local: this.pick(this.local, matching, false),
+      persistent: this.pick(this.persistent, matching, false),
+    };
   }
 
   /** The live names of each option a user could have meant, for "did you mean" suggestions. */
   suggestionNames(): string[][] {
-    const { local, persistent } = this.liveOptions(null, false);
     const names: string[][] = [];
-    for (const { forms } of local.concat(persistent)) {
+    for (const { forms } of this.pick(this.local.concat(this.persistent), null, false)) {
       names.push(forms.map((form) => form.name));
     }
     return names;
   }
 
   /**
-   * The {@link live} options, without the hidden ones unless `hidden`. A
-   * hidden option still shadows the names it takes. It uses loops instead of
-   * callbacks because each callback is one more function for V8 to compile,
-   * and this runs only a few times a run.
+   * Each of `options` with the forms of its live names, leaving out hidden
+   * ones unless `hidden`. A hidden option still shadows the names it takes.
+   * It uses loops instead of callbacks because each callback is one more
+   * function for V8 to compile.
    */
-  private liveOptions(
-    subcommands: SubcommandMatching | null,
-    hidden: boolean,
-  ): { local: LiveOption[]; persistent: LiveOption[] } {
-    const { local, persistent } = this;
-    if (local.length === 0 && persistent.length === 0) {
-      return { local: [], persistent: [] };
-    }
-    // Which option each name refers to, built in one pass so the later and the
-    // local options overwrite the ones they shadow. Same answer as `resolve`.
-    const owner = new Map<string, Option>();
-    for (const option of persistent.concat(local)) {
-      const names = asArray(option.name);
-      for (let j = 0; j < names.length; j++) {
-        owner.set(names[j], option);
-      }
-    }
-    return {
-      local: this.pickLive(local, owner, subcommands, hidden),
-      persistent: this.pickLive(persistent, owner, subcommands, hidden),
-    };
-  }
-
-  /** Each of `options` with the forms of its live names, as {@link liveOptions} lists them. */
-  private pickLive(
+  private pick(
     options: readonly Option[],
-    owner: ReadonlyMap<string, Option>,
-    subcommands: SubcommandMatching | null,
+    matching: SubcommandMatching | null,
     hidden: boolean,
   ): LiveOption[] {
+    const owner = this.names.options;
     const picked: LiveOption[] = [];
     for (let i = 0; i < options.length; i++) {
       const option = options[i];
@@ -544,10 +417,7 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
       const forms: OptionForm[] = [];
       for (let j = 0; j < names.length; j++) {
         const name = names[j];
-        if (
-          owner.get(name) === option &&
-          !(subcommands && this.token(name, subcommands, false)?.kind === "subcommand")
-        ) {
+        if (owner.get(name) === option && !(matching && this.subcommand(name, matching))) {
           forms.push({ name, join: this.join(option, name) });
         }
       }
@@ -727,10 +597,6 @@ export function optionKey(option: Option): string {
     optionKeys.set(option, key);
   }
   return key;
-}
-
-function hasName(names: string | readonly string[], name: string): boolean {
-  return typeof names === "string" ? names === name : names.includes(name);
 }
 
 /**

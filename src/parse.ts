@@ -120,6 +120,9 @@ export type Token =
   /** A positional argument of the command, for `arg`, or for none if the command has no room for it. */
   | { kind: "argument"; arg: Arg | undefined };
 
+/** A token of one or more options. */
+type OptionsToken = Extract<Token, { kind: "options" }>;
+
 // `--` is the same token every time, made once and shared.
 const separatorToken: Token = Object.freeze({ kind: "separator" });
 
@@ -620,14 +623,20 @@ class Scanner {
     if (word === "--" && this.optionsAllowed) {
       return separatorToken;
     }
-    const token = this.scope.token(word, this.subcommandMatching, this.optionsAllowed);
+    // A subcommand wins over an option.
+    const matching = this.subcommandMatching;
+    const command = matching && this.scope.subcommand(word, matching);
+    if (command) {
+      return { kind: "subcommand", command };
+    }
+    const options = this.optionsAllowed ? this.optionsIn(word) : null;
     // Whether the open option can take this word as a value.
     const open = this.open;
     const hasRoom = open.count < open.separateMax;
     // A word written like an option is one, unless its first name refers to
     // no option and the open option has room. Then it's a value, like `-5`.
-    if (token && (token.kind === "subcommand" || token.uses[0].option || !hasRoom)) {
-      return token;
+    if (options && (options.uses[0].option || !hasRoom)) {
+      return options;
     }
     // The word isn't `--`, a subcommand or an option. It's a value of the
     // open option if that has room. Only an option that takes separate words
@@ -635,6 +644,102 @@ class Scanner {
     return hasRoom
       ? { kind: "value", option: open.option, arg: argAt(open.option.args, open.count) }
       : this.argument();
+  }
+
+  /**
+   * The options `word` uses, if it's written like an option, or null. A word
+   * written like an option whose first name refers to no option is still
+   * options, with a null option for that name. {@link peek} reads it as an
+   * unknown option, or as a value if the open option has room for one.
+   */
+  private optionsIn(word: string): OptionsToken | null {
+    const { optionArgSeparators: separators, flagsArePosixNoncompliant: noncompliant } = this.directives;
+    const first = word.charCodeAt(0);
+    const isDoubleDash = first === 45 /* - */ && word.charCodeAt(1) === 45;
+
+    if (!noncompliant && word.length > 1 && (first === 45 || first === 43) /* + */ && !isDoubleDash) {
+      return this.shortOptions(word);
+    }
+
+    if (!noncompliant && !(word.length > 2 && isDoubleDash)) {
+      return null;
+    }
+    // A word like `--name` or `--name=value`, or any word when options
+    // aren't POSIX compliant. The separator that appears first splits it, so
+    // the value can contain the other separators. When two separators start
+    // at the same place, the longer one wins.
+    let separator = "";
+    let index = -1;
+    for (let i = 0; i < separators.length; i++) {
+      const candidate = separators[i];
+      const at = word.indexOf(candidate);
+      if (
+        at !== -1 &&
+        (index === -1 || at < index || (at === index && candidate.length > separator.length))
+      ) {
+        separator = candidate;
+        index = at;
+      }
+    }
+    const name = separator ? word.slice(0, index) : word;
+    const option = this.scope.resolve(name);
+    // When options aren't POSIX compliant, no word looks like an option, so
+    // one that isn't an option is an argument.
+    if (!option && noncompliant) {
+      return null;
+    }
+    const attached =
+      option && separator ? { start: index + separator.length, separator, arg: argAt(option.args, 0) } : null;
+    return { kind: "options", uses: [{ option, name }], attached };
+  }
+
+  /**
+   * The token a word like `-abc`, `+x` or `-ovalue` is. See {@link optionsIn}.
+   * It's a method of its own so that a cold parse of a line without one
+   * doesn't compile it.
+   */
+  private shortOptions(word: string): Extract<Token, { kind: "options" }> {
+    const separators = this.directives.optionArgSeparators;
+    // A single dash or plus option takes the rest of the word as its value
+    // if it takes arguments and the first character after it isn't an option.
+    const leadingChar = word[0];
+    const dashOption = this.scope.resolve(leadingChar);
+    if (dashOption?.args && !this.scope.resolve(word.slice(0, 2))) {
+      return {
+        kind: "options",
+        uses: [{ option: dashOption, name: leadingChar }],
+        attached: { start: 1, separator: "", arg: argAt(dashOption.args, 0) },
+      };
+    }
+    // Otherwise it's chained short options. An option that takes arguments
+    // takes the rest of the word as its value, after a separator if one
+    // follows. So does an option without arguments that a separator follows,
+    // so that `-v=1` fails like `--verbose=1`, unless the next character is
+    // an option.
+    const uses: { option: Option | null; name: string }[] = [];
+    for (let char = 1; char < word.length; char++) {
+      const name = leadingChar + word[char];
+      const option = this.scope.resolve(name);
+      uses.push({ option, name });
+      if (!option || char === word.length - 1) {
+        continue;
+      }
+      let separator = "";
+      for (let i = 0; i < separators.length; i++) {
+        if (word.startsWith(separators[i], char + 1)) {
+          separator = separators[i];
+          break;
+        }
+      }
+      if (option.args || (separator && !this.scope.resolve(leadingChar + word[char + 1]))) {
+        return {
+          kind: "options",
+          uses,
+          attached: { start: char + separator.length + 1, separator, arg: argAt(option.args, 0) },
+        };
+      }
+    }
+    return { kind: "options", uses, attached: null };
   }
 
   /** The token of an argument read next. */
