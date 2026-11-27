@@ -11,7 +11,7 @@ import type {
 import { closestChoice } from "./closest.js";
 import { CommandScope } from "./scope.js";
 import type { LiveOption, LiveSubcommand, OptionForm } from "./scope.js";
-import type { DidYouMean } from "./errors.js";
+import type { DidYouMean, Problem } from "./errors.js";
 import { readNames } from "./parse.js";
 import type { NamesRead } from "./parse.js";
 import { describeParser } from "./description.js";
@@ -76,15 +76,18 @@ export function getHelp(path: NonEmptyArray<Subcommand>, config: HelpConfig = {}
 }
 
 /**
- * Print `message` as an error, then the usage and flags of the last command on
- * `path`, suggesting the closest of `didYouMean.choices` if one is close.
+ * Print each of `problems` as an error, then the usage and flags of the last
+ * command on `path`, suggesting the closest choice of the first problem that
+ * has some, if one is close.
  */
-export function printUsageError(
-  path: NonEmptyArray<Subcommand>,
-  message: string,
-  didYouMean?: DidYouMean,
-): void {
-  printError(`${message}\n\n${helpText(path, false, true, didYouMean)}`);
+export function printUsageError(path: NonEmptyArray<Subcommand>, problems: readonly Problem[]): void {
+  let didYouMean: DidYouMean | undefined;
+  for (let i = 0; i < problems.length - 1; i++) {
+    printError(problems[i].message);
+    didYouMean ??= problems[i].didYouMean;
+  }
+  const last = problems[problems.length - 1];
+  printError(`${last.message}\n\n${helpText(path, false, true, didYouMean ?? last.didYouMean)}`);
 }
 
 /** The action of a command that has none of its own: print the command's help. */
@@ -157,7 +160,7 @@ export async function helpNames(path: CommandPath, names: readonly string[]): Pr
 /** Print the help of the command the help command's names led to, or the error they ended in. */
 function printHelpNames(target: NamesRead, help: ActionInit["help"]): number {
   if (target.error) {
-    printUsageError(target.path, target.error.message, target.error.didYouMean);
+    printUsageError(target.path, [target.error]);
     return 1;
   }
   print(help({ path: target.path }).trimEnd());

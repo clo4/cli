@@ -345,7 +345,7 @@ test("every problem with a readable command line is reported together", async ()
   } catch (error) {
     thrown = error;
   }
-  const problems = (thrown as ParseError).problems!;
+  const problems = (thrown as ParseError).problems;
   expect(problems.map((problem) => problem.message)).toEqual([
     "Option --token is required, but wasn't found",
     'Invalid value "http" for <port>: expected an integer from 1 to 65535',
@@ -365,7 +365,7 @@ test("every problem with a readable command line is reported together", async ()
     await parse(["-t", "maybe"], serve);
     expect.unreachable();
   } catch (error) {
-    expect((error as ParseError).problems!.map((problem) => problem.message)).toEqual([
+    expect((error as ParseError).problems.map((problem) => problem.message)).toEqual([
       "Expected at least 1 argument",
       "Option --token is required, but wasn't found",
       'Invalid value "maybe" for -t: expected on or off; got something else',
@@ -381,7 +381,7 @@ test("a word the parser can't read is still reported alone", async () => {
     thrown = error;
   }
   expect((thrown as Error).message).toContain('"--nope" looks like a flag');
-  expect((thrown as ParseError).problems).toBeUndefined();
+  expect((thrown as ParseError).problems).toHaveLength(1);
 });
 
 test("an invalid default says it's the default", async () => {

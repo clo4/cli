@@ -75,7 +75,7 @@ export async function run(spec: Spec, options?: RunOptions): Promise<number> {
 
 function reportParseError(error: unknown): void {
   if (error instanceof ParseError) {
-    printUsageError(error.context.path, error.message, error.didYouMean);
+    printUsageError(error.problems[0].context.path, error.problems);
   } else {
     // Anything else came from a `loadSpec`.
     printError(describeThrown(error));

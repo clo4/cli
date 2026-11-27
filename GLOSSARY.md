@@ -50,6 +50,8 @@ A declarative CLI framework: one spec describes a command line, and the parser, 
 
 **Token**: A word as the parser reads it: a subcommand, one or more options, `--`, a value of the open option, or an argument. A token says what the word was read as, and a problem says what's wrong with it, so an option that doesn't exist is a use with no option. A value's or argument's token says which argument it's for. _Avoid_: reading, token kind
 
+**Problem**: Something the parser can't accept about a command line, and the word it's in. The parser stops at the first word it can't read. Otherwise it reports every problem with the line together, and `run` prints each one.
+
 **Analysis**: How a spec reads a whole command line: the token each word is, every problem and the word it's in, and what the action gets. `analyze` gives it, from `@clo4/cli/analyze`.
 
 **Completion**: A value the word being typed can become, as the parser reads the line before it. `complete` gives them, and each shell's completion script is an adapter of it. _Avoid_: candidate (outside the shell adapters)

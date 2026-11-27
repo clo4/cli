@@ -60,7 +60,7 @@ export async function analyze(spec: Spec, argv: readonly string[]): Promise<Anal
     if (!(error instanceof ParseError)) {
       throw error;
     }
-    const problems = (error.problems ?? [error]).map(({ message, context }) => ({
+    const problems = error.problems.map(({ message, context }) => ({
       message,
       token: context.token,
       start: context.start,

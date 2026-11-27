@@ -8,9 +8,9 @@
  */
 
 import type { Arg, Option, StandardResult, StandardSchemaV1 } from "./types.js";
-import { invalidValue, optionNames, problemsError } from "./errors.js";
+import { invalidValue, optionNames, ParseError } from "./errors.js";
 import { describeParser } from "./description.js";
-import type { ErrorContext, ParseError } from "./errors.js";
+import type { ErrorContext, Problem } from "./errors.js";
 import { argAt, argName, unusedDefaults } from "./args.js";
 import type { ArgList } from "./args.js";
 import { describeThrown } from "./util.js";
@@ -43,7 +43,7 @@ export interface Given {
 export interface Unparsed {
   context: ErrorContext;
   /** What's wrong with the command line so far. Rejected values are added to it. */
-  problems: ParseError[] | null;
+  problems: Problem[] | null;
   /** The values typed for arguments with a parser, positional arguments first. */
   given: readonly Given[];
   /** The options that weren't used, whose defaults an action can still read. */
@@ -97,7 +97,7 @@ function addJobs(jobs: Job[], given: Given): void {
 }
 
 /** The problem with the value of `job`, which its parser rejected for `reason`. */
-function rejection({ arg, given, index }: Job, reason: string, context: ErrorContext): ParseError {
+function rejection({ arg, given, index }: Job, reason: string, context: ErrorContext): Problem {
   const at = index - given.start;
   const typed = index < given.typedEnd;
   return invalidValue(
@@ -175,7 +175,7 @@ export async function parseValues({
     }
   }
   if (problems) {
-    throw problemsError(problems);
+    throw new ParseError(problems);
   }
   return defaults;
 }

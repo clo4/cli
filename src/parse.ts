@@ -5,7 +5,7 @@ import {
   excludesOption,
   missingOption,
   ParseError,
-  problemsError,
+  Problem,
   requiresOption,
   separatorAfterArguments,
   takesNoArguments,
@@ -234,15 +234,15 @@ function checkOptionRules(
   rules: readonly UsedRules[],
   seenOptions: readonly Option[],
   path: CommandPath,
-  problems: ParseError[] | null,
-): ParseError[] | null {
+  problems: Problem[] | null,
+): Problem[] | null {
   const used = usedKeys(seenOptions);
   const isUsed = (name: RuleName): name is { name: string; option: Option } =>
     name.option !== null && used.has(optionKey(name.option));
   for (const { option, token, needs } of rules) {
     for (const need of needs) {
       if (!isUsed(need)) {
-        (problems ??= []).push(new ParseError(contextAt(path, token), requiresOption(option, need.name)));
+        (problems ??= []).push(new Problem(contextAt(path, token), requiresOption(option, need.name)));
       }
     }
   }
@@ -250,7 +250,7 @@ function checkOptionRules(
     const { option, token, excludes } = rules[i];
     for (const excluded of excludes) {
       if (isUsed(excluded) && !excludedBefore(rules, i, excluded.option)) {
-        (problems ??= []).push(new ParseError(contextAt(path, token), excludesOption(option, excluded.name)));
+        (problems ??= []).push(new Problem(contextAt(path, token), excludesOption(option, excluded.name)));
       }
     }
   }
@@ -287,8 +287,8 @@ function checkRequiredOptions(
   scope: CommandScope,
   path: CommandPath,
   entered: readonly number[],
-  problems: ParseError[] | null,
-): ParseError[] | null {
+  problems: Problem[] | null,
+): Problem[] | null {
   // Checking local options first reports a missing local option before a
   // missing persistent one.
   for (const option of scope.local.concat(scope.persistent)) {
@@ -304,7 +304,7 @@ function checkRequiredOptions(
     }
     if (missing !== undefined) {
       const definedAt = option.isPersistent ? definerIndex(path, option) : path.length - 1;
-      (problems ??= []).push(new ParseError(contextAt(path, entered[definedAt]), missingOption(missing)));
+      (problems ??= []).push(new Problem(contextAt(path, entered[definedAt]), missingOption(missing)));
     }
   }
   return problems;
@@ -367,8 +367,8 @@ function unusedValues(
 export interface NamesRead {
   /** The commands from the root to the last one the names entered. */
   path: CommandPath;
-  /** The error the parser reports if a name is an unknown or ambiguous command. */
-  error: ParseError | null;
+  /** The problem the parser reports if a name is an unknown or ambiguous command. */
+  error: Problem | null;
   /**
    * The subcommands the next name can lead to, hidden ones included, each
    * with the names that still refer to it. Empty once the names have ended.
@@ -434,7 +434,7 @@ class Scanner {
 
   // The first word that can't be read the way it's written, like an unknown
   // option or a value an option doesn't take. `parse` stops there.
-  problem: ParseError | null = null;
+  problem: Problem | null = null;
 
   // The load of the command just entered, if its `loadSpec` returned a
   // promise. Nothing can be read until it settles, so `settle` waits for it
@@ -445,8 +445,8 @@ class Scanner {
   // subcommand that didn't match. They're only errors once the whole line is
   // read, because an option action like --help allows them. A name that
   // didn't match always comes before an argument past the limit.
-  private tooManyArgs: ParseError | null = null;
-  private unmatched: ParseError | null = null;
+  private tooManyArgs: Problem | null = null;
+  private unmatched: Problem | null = null;
 
   // Each use of an option whose argument has a parser, or null until one is used.
   private uses: Given[] | null = null;
@@ -478,7 +478,7 @@ class Scanner {
     for (let i = 0; i < words.length; i++) {
       this.read(words[i]);
       if (this.problem) {
-        throw this.problem;
+        throw new ParseError([this.problem]);
       }
       if (this.pending) {
         await this.settle();
@@ -509,14 +509,14 @@ class Scanner {
    */
   private fail(message: string, token = this.at, start?: number): void {
     if (this.reports) {
-      this.problem ??= new ParseError(this.ctx(token, start), message);
+      this.problem ??= new Problem(this.ctx(token, start), message);
     }
   }
 
   /** Keep the first argument the command has no room for, like {@link fail}. */
   private failArgs(message: string): void {
     if (this.reports) {
-      this.tooManyArgs ??= new ParseError(this.ctx(), message);
+      this.tooManyArgs ??= new Problem(this.ctx(), message);
     }
   }
 
@@ -751,14 +751,14 @@ class Scanner {
     const command = this.scope.command;
     const showsUsage = command.requiresSubcommand && !command.action && this.args.length === 0;
     const skipsChecks = this.optionAction !== undefined || showsUsage;
-    let problems: ParseError[] | null = null;
+    let problems: Problem[] | null = null;
     const extra = this.unmatched ?? this.tooManyArgs;
     if (!skipsChecks && extra) {
       problems = [extra];
     }
     if (!skipsChecks && this.args.length < this.scope.argsMin) {
       (problems ??= []).push(
-        new ParseError(
+        new Problem(
           this.ctx(this.entered[this.entered.length - 1]),
           tooFewArguments(this.scope.argsMin, this.scope.argsMax),
         ),
@@ -786,7 +786,7 @@ class Scanner {
       return this.parsed(problems, given);
     }
     if (problems) {
-      throw problemsError(problems);
+      throw new ParseError(problems);
     }
     return this.result(null);
   }
@@ -795,7 +795,7 @@ class Scanner {
    * {@link finish}, for a command line with an argument's parser to run. It's a method
    * of its own so that a cold parse without one doesn't compile it.
    */
-  private async parsed(problems: ParseError[] | null, typedArgs: number): Promise<ParseResult> {
+  private async parsed(problems: Problem[] | null, typedArgs: number): Promise<ParseResult> {
     // The defaults of an option that wasn't used go through its parser too,
     // since an action can read them.
     const unused: Option[] = [];
@@ -1026,7 +1026,7 @@ class Scanner {
     const command = this.scope.command;
     if (this.reports && !this.unmatched && (command.subcommands?.length || command.requiresSubcommand)) {
       const { message, didYouMean } = this.scope.unmatched(word, exactOnly);
-      this.unmatched = new ParseError(this.ctx(), message, didYouMean);
+      this.unmatched = new Problem(this.ctx(), message, didYouMean);
     }
   }
 
@@ -1073,7 +1073,7 @@ export function tokenReader(spec: Spec): TokenReader {
     async finish() {
       await s.settle();
       if (s.problem) {
-        throw s.problem;
+        throw new ParseError([s.problem]);
       }
       return s.finish();
     },

@@ -1280,8 +1280,8 @@ test("parse: an unknown option lists the valid names and the command it was foun
   // the options they refer to are defined. The parent's non-persistent option
   // isn't valid in the subcommand, and its `--g` is shadowed by the
   // subcommand's.
-  expect((error as ParseError).didYouMean?.choices).toEqual([["--x"], ["--g2"], ["--g"]]);
-  expect((error as ParseError).context.path).toEqual([spec, sub]);
+  expect((error as ParseError).problems[0].didYouMean?.choices).toEqual([["--x"], ["--g2"], ["--g"]]);
+  expect((error as ParseError).problems[0].context.path).toEqual([spec, sub]);
 });
 
 test("parse: an option missing values before a subcommand reports the command it was used in", async () => {
@@ -1289,7 +1289,7 @@ test("parse: an option missing values before a subcommand reports the command it
   const spec: Spec = { name: "test", options: [{ name: "--pair", args: [{}, {}] }], subcommands: [sub] };
   const error = await thrown(() => parse(["--pair=a", "sub"], spec));
   expect((error as ParseError).message).toMatch(tooFewOptionArguments);
-  expect((error as ParseError).context.path).toEqual([spec]);
+  expect((error as ParseError).problems[0].context.path).toEqual([spec]);
 });
 
 test("parse: an unknown option doesn't suggest hidden options", async () => {
@@ -1298,7 +1298,7 @@ test("parse: an unknown option doesn't suggest hidden options", async () => {
     options: [{ name: "--secret-mode", hidden: true }, { name: "--verbose" }],
   };
   const error = await thrown(() => parse(["--secret-mod"], spec));
-  expect((error as ParseError).didYouMean?.choices).toEqual([["--verbose"]]);
+  expect((error as ParseError).problems[0].didYouMean?.choices).toEqual([["--verbose"]]);
 });
 
 test("parse: missing argument messages describe the expected count", async () => {
@@ -1446,7 +1446,7 @@ test("parse: a repeated option breaks each of its rules once", async () => {
   const messages = async (argv: string[]) =>
     parse(argv, spec).then(
       () => [],
-      (error: ParseError) => (error.problems ?? [error]).map((problem) => problem.message),
+      (error: ParseError) => error.problems.map((problem) => problem.message),
     );
   expect(await messages(["-v", "-v"])).toEqual(["-v requires --out, add it to fix this error"]);
   expect(await messages(["--out", "x", "-vv", "-q", "-v"])).toEqual(["-v can't be used together with -q"]);
@@ -1568,7 +1568,7 @@ test("parse: a command that requires a subcommand reports a stray argument as an
   const error = await thrown(() => parse(["ad", "extra"], spec));
   expect(error).toBeInstanceOf(ParseError);
   expect((error as ParseError).message).toBe("Unknown command 'ad'");
-  expect((error as ParseError).didYouMean).toEqual({ input: "ad", choices: [["add"]] });
+  expect((error as ParseError).problems[0].didYouMean).toEqual({ input: "ad", choices: [["add"]] });
   await expect(parse([""], spec)).rejects.toThrow("Expected a command, but the value was empty");
   // Its own action doesn't take the stray arguments either.
   await expect(parse(["ad"], { ...spec, action: () => {} })).rejects.toThrow("Unknown command 'ad'");
@@ -1609,7 +1609,7 @@ test("parse: a hidden command only matches its exact name in prefix mode", async
   expect((await parse(["bundle"], spec)).path).toEqual([spec, bundle]);
   const error = await thrown(() => parse(["bun"], spec));
   expect((error as ParseError).message).toBe("Unknown command 'bun'");
-  expect((error as ParseError).didYouMean?.choices).toEqual([["build"]]);
+  expect((error as ParseError).problems[0].didYouMean?.choices).toEqual([["build"]]);
 });
 
 test("parse: an empty word matches a command with an empty name", async () => {
@@ -1626,7 +1626,7 @@ test("parse: a command without room for arguments reports a mistyped subcommand"
   const spec: Spec = { name: "test", action: () => {}, subcommands: [{ name: "build" }] };
   const error = await thrown(() => parse(["biuld"], spec));
   expect((error as ParseError).message).toBe("Unknown command 'biuld'");
-  expect((error as ParseError).didYouMean?.choices).toEqual([["build"]]);
+  expect((error as ParseError).problems[0].didYouMean?.choices).toEqual([["build"]]);
   // Once an argument is found, a later one is just too many.
   const withArg: Spec = { ...spec, args: {} };
   await expect(parse(["a", "b"], withArg)).rejects.toMatchObject({

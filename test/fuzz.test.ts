@@ -157,7 +157,11 @@ async function violation(spec: Spec, input: string[]): Promise<string | null> {
   if (!(error instanceof ParseError)) {
     return `parse threw ${error.name}: ${error.message}`;
   }
-  const errorPath = invalidPath(error.context.path as readonly (Spec | Subcommand)[], spec, input);
+  const errorPath = invalidPath(
+    error.problems[0].context.path as readonly (Spec | Subcommand)[],
+    spec,
+    input,
+  );
   if (errorPath) {
     return `error ${errorPath}`;
   }
@@ -191,8 +195,8 @@ function where(outcome: Awaited<ReturnType<typeof attempt>>): string {
   if (outcome.ok) {
     return "";
   }
-  const { problems, context } = outcome.error as unknown as ParseError;
-  return JSON.stringify((problems ?? [{ context }]).map((p) => [p.context.token, p.context.start]));
+  const { problems } = outcome.error as unknown as ParseError;
+  return JSON.stringify(problems.map((p) => [p.context.token, p.context.start]));
 }
 
 test("a token reader finishes the line the way parse does", async () => {

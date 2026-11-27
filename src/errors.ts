@@ -23,22 +23,38 @@ export interface DidYouMean {
 }
 
 /**
- * A command line the parser can't accept. `run` prints the message with the
- * help for the command at `context.path`, and suggests the closest of
- * `didYouMean.choices` if there is one.
+ * Something the parser can't accept about a command line, and where it is.
+ * `run` suggests the closest of `didYouMean.choices` if there is one.
  *
  * It isn't an `Error`, because `run` prints only its message. An `Error`
  * records a stack trace that nothing would show, which made a usage error
  * slower to build.
  */
-export class ParseError {
+export class Problem {
   constructor(
     readonly context: ErrorContext,
     readonly message: string,
     readonly didYouMean?: DidYouMean,
-    /** Each problem, for an error that reports several. */
-    readonly problems?: readonly ParseError[],
   ) {}
+}
+
+/**
+ * A command line the parser can't accept, with every problem it found, in
+ * the order `run` prints them. The parser stops at a word it can't read, and
+ * reports that alone. Once it has read the whole line, what's missing and
+ * what an argument's parser rejected don't depend on each other, so it
+ * reports all of it for the user to fix in one go.
+ */
+export class ParseError {
+  constructor(
+    /** At least one. */
+    readonly problems: readonly Problem[],
+  ) {}
+
+  /** Each problem's message, a line each. */
+  get message(): string {
+    return this.problems.map((problem) => problem.message).join("\n");
+  }
 }
 
 /*
@@ -48,8 +64,8 @@ export class ParseError {
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 /** A word written like an option that names none here. */
-export function unknownOption(option: string, choices: readonly Choice[], context: ErrorContext): ParseError {
-  return new ParseError(context, `${repr(option)} looks like a flag, but is unknown in this context`, {
+export function unknownOption(option: string, choices: readonly Choice[], context: ErrorContext): Problem {
+  return new Problem(context, `${repr(option)} looks like a flag, but is unknown in this context`, {
     input: option,
     choices,
   });
@@ -119,34 +135,13 @@ export function invalidValue(
   isDefault: boolean,
   context: ErrorContext,
   choices?: readonly string[],
-): ParseError {
+): Problem {
   const what = isDefault
     ? `The default ${repr(value)} for ${target} is invalid`
     : `Invalid value ${repr(value)} for ${target}`;
-  return new ParseError(
+  return new Problem(
     context,
     reason === "" ? what : `${what}: ${reason}`,
     choices && !isDefault ? { input: value, choices } : undefined,
   );
-}
-
-/**
- * The error for `problems`: the problem itself if there's one, or all of them
- * together. The parser stops at a word it can't read, and reports that alone.
- * Once it has read the whole line, what's missing and what an argument's
- * parser rejected don't depend on each other, so it reports all of it for the
- * user to fix in one go. `run` prints each message on a line of its own, then
- * the help once.
- */
-export function problemsError(problems: readonly ParseError[]): ParseError {
-  if (problems.length === 1) {
-    return problems[0];
-  }
-  let didYouMean: DidYouMean | undefined;
-  const messages: string[] = [];
-  for (const problem of problems) {
-    messages.push(problem.message);
-    didYouMean ??= problem.didYouMean;
-  }
-  return new ParseError(problems[0].context, messages.join("\nError: "), didYouMean, problems);
 }
