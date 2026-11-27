@@ -7,47 +7,31 @@
  * @module
  */
 
-import type { Arg, Option, StandardResult, StandardSchemaV1 } from "./types.js";
-import { invalidValue, optionNames, ParseError } from "./errors.js";
+import type { Arg, StandardResult, StandardSchemaV1 } from "./types.js";
+import { invalidValue, ParseError } from "./errors.js";
 import { describeParser } from "./description.js";
 import type { ErrorContext, Problem } from "./errors.js";
-import { argAt, argName, unusedDefaults } from "./args.js";
+import { argAt, argName } from "./args.js";
 import type { ArgList } from "./args.js";
 import { describeThrown } from "./util.js";
 
 /**
- * Values the parser read for an argument list: a command's positional
- * arguments, one use of an option, or the defaults of an option that wasn't
- * used. Each value is parsed in place, so every name an option's values are
- * stored under, and every use of a repeatable option, reads what they parsed
- * to.
+ * Values for an argument list: a command's positional arguments, one use of
+ * an option, or the defaults of an option that wasn't used. The typed values
+ * come first, then the defaults. {@link parseValues} puts what each value
+ * parses to in its place.
  */
-export interface Given {
-  /** The arguments the values are for, from `start` on. */
+export interface List {
   args: ArgList;
   /** The option the values are for, as the user would write it, or null for positional arguments. */
   option: string | null;
-  /** The values. A repeatable option keeps the values of every use here. */
   values: unknown[];
-  /** Where these values start in `values`, where the ones the user typed end, and where the defaults after them end. */
-  start: number;
-  typedEnd: number;
-  end: number;
-  /** The index of the token each typed value is in, from `start` on. */
+  /** How many of the values were typed. */
+  typed: number;
+  /** The index of the token each typed value is in. */
   tokens: readonly number[];
-  /** Where a value attached to its option starts in its word. */
-  tokenStart?: number;
-}
-
-/** What {@link parseValues} reads. */
-export interface Unparsed {
-  context: ErrorContext;
-  /** What's wrong with the command line so far. Rejected values are added to it. */
-  problems: Problem[] | null;
-  /** The values typed for arguments with a parser, positional arguments first. */
-  given: readonly Given[];
-  /** The options that weren't used, whose defaults an action can still read. */
-  unused: readonly Option[];
+  /** Where a value attached to its option starts in its token. */
+  start?: number;
 }
 
 /** A value its parser rejected, with what that parser said about the value. */
@@ -55,10 +39,10 @@ export class Rejected {
   constructor(readonly reason: string) {}
 }
 
-/** One value to parse: `given.values[index]`, which is for `arg`. What it parses to goes in its place. */
+/** One value to parse: `list.values[index]`, which is for `arg`. What it parses to goes in its place. */
 interface Job {
   arg: Arg & { parse: StandardSchemaV1 };
-  given: Given;
+  list: List;
   index: number;
 }
 
@@ -86,26 +70,25 @@ export async function apply(schema: StandardSchemaV1, raw: string): Promise<unkn
   }
 }
 
-/** Add a job for each of the values in `given` whose argument has a parser. */
-function addJobs(jobs: Job[], given: Given): void {
-  for (let i = given.start; i < given.end; i++) {
-    const arg = argAt(given.args, i - given.start);
+/** Add a job for each of the values in `list` whose argument has a parser. */
+function addJobs(jobs: Job[], list: List): void {
+  for (let index = 0; index < list.values.length; index++) {
+    const arg = argAt(list.args, index);
     if (arg?.parse !== undefined) {
-      jobs.push({ arg: arg as Job["arg"], given, index: i });
+      jobs.push({ arg: arg as Job["arg"], list, index });
     }
   }
 }
 
 /** The problem with the value of `job`, which its parser rejected for `reason`. */
-function rejection({ arg, given, index }: Job, reason: string, context: ErrorContext): Problem {
-  const at = index - given.start;
-  const typed = index < given.typedEnd;
+function rejection({ arg, list, index }: Job, reason: string, context: ErrorContext): Problem {
+  const typed = index < list.typed;
   return invalidValue(
-    given.values[index] as string,
-    targetOf(given.option, given.args, arg, at),
+    list.values[index] as string,
+    targetOf(list.option, list.args, arg, index),
     reason,
     !typed,
-    { ...context, token: typed ? given.tokens[at] : undefined, start: typed ? given.tokenStart : undefined },
+    { ...context, token: typed ? list.tokens[index] : undefined, start: typed ? list.start : undefined },
     describeParser(arg)?.choices,
   );
 }
@@ -127,55 +110,34 @@ function targetOf(option: string | null, args: ArgList, arg: Arg, index: number)
 }
 
 /**
- * Run each argument's parser on the values in `unparsed`, and put what each
- * value parsed to in its place. Resolves to what the defaults of each unused
- * option parsed to. Rejects with every problem together, the ones the
- * command-line parser found and each value its parser rejected.
+ * Run each argument's parser on the values of each of `lists`, and put what
+ * each value parsed to in its place. Rejects with every problem together:
+ * `problems`, the ones the command-line parser found, then each value its
+ * parser rejected, in the order of `lists`.
  */
-export async function parseValues({
-  context,
-  problems,
-  given,
-  unused,
-}: Unparsed): Promise<Map<Option, unknown[]> | null> {
+export async function parseValues(
+  context: ErrorContext,
+  problems: Problem[] | null,
+  lists: readonly List[],
+): Promise<void> {
   const jobs: Job[] = [];
-  for (const each of given) {
-    addJobs(jobs, each);
+  for (const list of lists) {
+    addJobs(jobs, list);
   }
-  let defaults: Map<Option, unknown[]> | null = null;
-  for (const option of unused) {
-    const values = unusedDefaults(option);
-    if (values) {
-      (defaults ??= new Map()).set(option, values);
-      const name = optionNames(option);
-      addJobs(jobs, {
-        args: option.args,
-        option: name,
-        values,
-        start: 0,
-        typedEnd: 0,
-        end: values.length,
-        tokens: [],
-      });
-    }
-  }
-
   const results = await Promise.all(
-    jobs.map((job) => apply(job.arg.parse, job.given.values[job.index] as string)),
+    jobs.map((job) => apply(job.arg.parse, job.list.values[job.index] as string)),
   );
-  // Positional arguments first, then options in the order used, whichever
-  // parser settled first.
+  // In the order of the lists, whichever parser settled first.
   for (let i = 0; i < jobs.length; i++) {
     const job = jobs[i];
     const result = results[i];
     if (result instanceof Rejected) {
       (problems ??= []).push(rejection(job, result.reason, context));
     } else {
-      job.given.values[job.index] = result;
+      job.list.values[job.index] = result;
     }
   }
   if (problems) {
     throw new ParseError(problems);
   }
-  return defaults;
 }

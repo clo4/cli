@@ -1,9 +1,8 @@
 /**
- * The options used on a command line: the values stored under each name,
- * how often each repeatable option was used, the `dependsOn` and
- * `exclusiveOn` rules of the options used, and the last option action. The
- * parser records each use here, and asks it what the uses allow next, what
- * they break once the line ends, and what an action reads for each name.
+ * The options used on a command line, one record for each use, in order.
+ * The parser adds each use here, and asks what the uses allow next, what they
+ * break once the line ends, and what an action reads for each name, which is
+ * worked out from the uses when it's asked for.
  *
  * Options with the same names, in any order, are one option. See
  * {@link optionKey}.
@@ -12,26 +11,12 @@
  */
 
 import type { Action, Option, OptionArgs, Spec } from "./types.js";
-import { unusedDefaults, hasParse } from "./args.js";
+import { addDefaults, hasParse, unusedDefaults } from "./args.js";
 import { excludesOption, missingOption, Problem, requiresOption } from "./errors.js";
 import type { ErrorContext } from "./errors.js";
 import { optionKey } from "./scope.js";
 import type { CommandScope } from "./scope.js";
 import { asArray } from "./util.js";
-
-/** The values a repeatable option has collected, and how many times it's been used. */
-interface RepeatedUses {
-  values: string[];
-  count: number;
-}
-
-/**
- * How many times `option` can be used. Copies of an option with the same
- * names share their uses, but each copy keeps its own limit.
- */
-function repeatLimit(option: Option): number {
-  return typeof option.isRepeatable === "number" ? option.isRepeatable : Infinity;
-}
 
 /** A name in a `dependsOn` or `exclusiveOn` rule, and the option it refers to, or null if none. */
 interface RuleName {
@@ -65,19 +50,43 @@ function contextAt(scope: CommandScope<Spec>, token: number): ErrorContext {
   return { path: [...scope.path], token };
 }
 
+/** One use of an option on the line. */
+export interface Use {
+  readonly option: Option;
+  /** The name the line uses it by. */
+  readonly name: string;
+  /** The index of its token. */
+  readonly token: number;
+  /** The values typed for it, and the index of the token each one is in. */
+  readonly values: string[];
+  readonly tokens: number[];
+  /** Where its value starts in its token, for a value attached to its name. */
+  start: number | undefined;
+  /**
+   * Whether it ended with every value it needs, so the defaults of the
+   * arguments it left out fill in. It's false while it can still take
+   * values, and for a use that ended with too few.
+   */
+  filled: boolean;
+}
+
+/** The values of `use`: the typed ones, then the defaults of the arguments it left out, once it's filled. */
+export function valuesOf(use: Use): string[] {
+  if (!use.filled) {
+    return use.values;
+  }
+  const values = use.values.slice();
+  addDefaults(values, use.option.args, values.length);
+  return values;
+}
+
 export class OptionUses {
-  /** The last option action used. */
-  action: Action | undefined = undefined;
-
-  /** The values of each name used. They're strings until each argument's parser runs. */
-  private readonly values: Map<string, unknown[]> = new Map();
-
-  /** Each option used, in order. */
-  private readonly seen: Option[] = [];
+  /** Each use, in order. */
+  readonly uses: Use[] = [];
 
   /**
-   * The key of each option in {@link seen}, worked out when it's first asked
-   * for, since a line without rules, parsers or completion never asks. See
+   * The key of each option used, worked out when it's first asked for, since
+   * a line without rules, parsers or completion never asks. See
    * {@link optionKey}.
    */
   private keys: Set<string> | null = null;
@@ -85,66 +94,56 @@ export class OptionUses {
   // The rules of the options used that have any, or null until one is used.
   private rules: UsedRules[] | null = null;
 
-  // The uses of each repeatable option, keyed by `optionKey`, or null until
-  // one is used. A subcommand's copy of a parent's option has the same names,
-  // so it continues the parent's uses. An option with other names, even a
-  // subset, has uses of its own.
-  private repeated: Map<string, RepeatedUses> | null = null;
+  /** The last option action used. */
+  get action(): Action | undefined {
+    for (let i = this.uses.length - 1; i >= 0; i--) {
+      const action = this.uses[i].option.action;
+      if (action) {
+        return action;
+      }
+    }
+    return undefined;
+  }
 
   /** Whether an option with the same names as `option` was used. */
   has(option: Option): boolean {
     if (this.keys === null) {
       this.keys = new Set();
-      for (let i = 0; i < this.seen.length; i++) {
-        this.keys.add(optionKey(this.seen[i]));
+      for (let i = 0; i < this.uses.length; i++) {
+        this.keys.add(optionKey(this.uses[i].option));
       }
     }
     return this.keys.has(optionKey(option));
   }
 
-  /** Whether `option` has been used as often as it can be. */
+  /**
+   * Whether `option` has been used as often as it can be. Copies of an option
+   * with the same names share their uses, but each copy keeps its own limit.
+   */
   atLimit(option: Option): boolean {
-    return (this.repeated?.get(optionKey(option))?.count ?? 0) >= repeatLimit(option);
+    const limit = option.isRepeatable;
+    if (typeof limit !== "number") {
+      return false;
+    }
+    const key = optionKey(option);
+    let count = 0;
+    for (let i = 0; i < this.uses.length; i++) {
+      if (optionKey(this.uses[i].option) === key) {
+        count++;
+      }
+    }
+    return count >= limit;
   }
 
-  /**
-   * Record a use of `option` in the token at index `token`, at the command
-   * `scope` is for. Returns the array its values go in.
-   */
-  add(option: Option, token: number, scope: CommandScope): string[] {
-    this.seen.push(option);
+  /** Record a use of `option` as `name` in the token at index `token`, at the command `scope` is for. */
+  add(option: Option, name: string, token: number, scope: CommandScope): Use {
+    const use: Use = { option, name, token, values: [], tokens: [], start: undefined, filled: false };
+    this.uses.push(use);
     this.keys = null;
-    if (option.action) {
-      this.action = option.action;
-    }
     if (option.dependsOn || option.exclusiveOn) {
       this.noteRules(option, token, scope);
     }
-    // A repeatable option collects the values from every use. Otherwise the
-    // last use of an option wins, so a user can override a flag that a shell
-    // alias already sets.
-    const values = option.isRepeatable ? this.repeatUse(option) : [];
-    // A repeatable option stores its values again on each use, because another
-    // option may have taken one of its names since the last use.
-    const names = option.name;
-    if (typeof names === "string") {
-      this.values.set(names, values);
-    } else {
-      for (let i = 0; i < names.length; i++) {
-        this.values.set(names[i], values);
-      }
-    }
-    // An option that shares a name with another one is read by its ref, which
-    // no other option sets.
-    if (option.ref !== undefined) {
-      this.values.set(option.ref, values);
-    }
-    // Each use of a repeatable option without arguments adds an empty string,
-    // so its values count the uses.
-    if (option.isRepeatable && !option.args) {
-      values.push("");
-    }
-    return values;
+    return use;
   }
 
   /**
@@ -163,20 +162,39 @@ export class OptionUses {
   }
 
   /**
-   * Count a use of the repeatable `option`, and return the values its uses
-   * share. It's a method of its own so that a cold parse of a line without a
-   * repeatable option doesn't compile it.
+   * What each name used holds, as the uses leave it: each use sets every name
+   * of its option, and its ref. A use of an option that isn't repeatable
+   * replaces what the names held, so a user can override a flag that a shell
+   * alias already sets. A repeatable option collects the values of every use,
+   * shared with the options that have the same names, and one without
+   * arguments adds an empty string for each use, so its values count the
+   * uses. `parsed` has what the values of each use parsed to.
    */
-  private repeatUse(option: Option): string[] {
-    const key = optionKey(option);
-    const repeated = (this.repeated ??= new Map());
-    let uses = repeated.get(key);
-    if (!uses) {
-      uses = { values: [], count: 0 };
-      repeated.set(key, uses);
+  values(parsed: ReadonlyMap<Use, unknown[]> | null): Map<string, unknown[]> {
+    const byName = new Map<string, unknown[]>();
+    const repeated = new Map<string, unknown[]>();
+    for (const use of this.uses) {
+      const option = use.option;
+      let values: unknown[] = [];
+      if (option.isRepeatable) {
+        const key = optionKey(option);
+        values = repeated.get(key) ?? [];
+        repeated.set(key, values);
+        if (!option.args) {
+          values.push("");
+        }
+      }
+      if (option.args) {
+        values.push(...(parsed?.get(use) ?? valuesOf(use)));
+      }
+      for (const name of asArray(option.name)) {
+        byName.set(name, values);
+      }
+      if (option.ref !== undefined) {
+        byName.set(option.ref, values);
+      }
     }
-    uses.count += 1;
-    return uses.values;
+    return byName;
   }
 
   /**
@@ -258,13 +276,14 @@ export class OptionUses {
     // Checking local options first reports a missing local option before a
     // missing persistent one. A missing option is a problem with the command
     // that defines it.
+    const used = this.values(null);
     for (const option of scope.local.concat(scope.persistent)) {
       if (!option.isRequired) {
         continue;
       }
       let name: string | undefined;
       for (const each of asArray(option.name)) {
-        if (!this.values.has(each)) {
+        if (!used.has(each)) {
           name = each;
           break;
         }
@@ -292,13 +311,17 @@ export class OptionUses {
   /**
    * The options used, as an action asks about them. `scope` is for the
    * selected command, which decides the option each unused name refers to.
-   * `defaults` is what the defaults of the unused options parsed to, if an
-   * argument's parser ran. Each function is a property of the object, so an
+   * `parsed` has what the values of each use parsed to, and `defaults` what
+   * the defaults of the unused options parsed to, if an argument's parser ran. Each function is a property of the object, so an
    * action can take one off it and call it alone. A cold parse only makes the
    * object, and each function compiles the first time it's called.
    */
-  reader(scope: CommandScope, defaults: Map<Option, unknown[]> | null): OptionArgs<unknown> {
-    const options = this.values;
+  reader(
+    scope: CommandScope,
+    parsed: ReadonlyMap<Use, unknown[]> | null,
+    defaults: ReadonlyMap<Option, unknown[]> | null,
+  ): OptionArgs<unknown> {
+    const options = this.values(parsed);
     return {
       options,
       has: (name) => options.has(name),
@@ -354,7 +377,7 @@ function excludedBefore(rules: readonly UsedRules[], i: number, excluded: Option
 function unusedValues(
   scope: CommandScope,
   name: string,
-  parsed: Map<Option, unknown[]> | null,
+  parsed: ReadonlyMap<Option, unknown[]> | null,
 ): unknown[] | undefined {
   const option = scope.resolve(name) ?? scope.withRef(name);
   return option ? (parsed?.get(option) ?? unusedDefaults(option)) : undefined;

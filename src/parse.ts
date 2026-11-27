@@ -1,6 +1,7 @@
 import type { Action, Arg, CommandPath, Option, OptionArgs, Spec, Subcommand, SuggestInit } from "./types.js";
-import { addDefaults, argAt, hasParse, maxArgs, minArgs } from "./args.js";
+import { addDefaults, argAt, hasParse, maxArgs, minArgs, unusedDefaults } from "./args.js";
 import {
+  optionNames,
   ParseError,
   Problem,
   separatorAfterArguments,
@@ -14,9 +15,10 @@ import {
 import type { ErrorContext } from "./errors.js";
 import { anyName, CommandScope, exactName } from "./scope.js";
 import type { Directives, LiveSubcommand, OptionForm, SubcommandMatching } from "./scope.js";
-import { OptionUses } from "./uses.js";
+import { OptionUses, valuesOf } from "./uses.js";
+import type { Use } from "./uses.js";
 import { parseValues } from "./values.js";
-import type { Given } from "./values.js";
+import type { List } from "./values.js";
 
 export interface ParseResult {
   /** The positional arguments: each one a string, or what its parser gave. */
@@ -139,16 +141,8 @@ interface OpenOption {
   separateMax: number;
   /** The index of the option's token. */
   readonly token: number;
-  /** Where a value attached to the option's word starts, or -1. */
-  attachedStart: number;
-  /**
-   * The option's values, attached ones included, until it ends and they're
-   * checked against its arguments. Null for an option that takes none, or
-   * once it has ended. A repeatable option keeps adding to the same array,
-   * so this use's values start at `start`.
-   */
-  values: string[] | null;
-  readonly start: number;
+  /** The use its values go in, or null for an option that takes none, or once it has ended. */
+  use: Use | null;
 }
 
 /**
@@ -162,9 +156,7 @@ const noOpenOption: OpenOption = Object.freeze({
   min: 0,
   separateMax: 0,
   token: -1,
-  attachedStart: -1,
-  values: null,
-  start: 0,
+  use: null,
 });
 
 /**
@@ -255,9 +247,6 @@ class Scanner {
   private tooManyArgs: Problem | null = null;
   private unmatched: Problem | null = null;
 
-  // Each use of an option whose argument has a parser, or null until one is used.
-  private toParse: Given[] | null = null;
-
   /**
    * Whether the scanner keeps the line's problems, to report them. A read that
    * only asks what each word is, like completion's, doesn't describe them.
@@ -328,51 +317,18 @@ class Scanner {
   }
 
   // Every word except an option's value, or an unknown option, ends the
-  // previous option. Then the defaults of the optional arguments that weren't
-  // given are added, so a bare `--inspect` gets its port.
+  // previous option. With every value it needs, the defaults of the optional
+  // arguments that weren't given fill in, so a bare `--inspect` gets its port.
   private endOption(): void {
-    const open = this.open;
-    const values = open.values;
-    if (values) {
-      open.values = null;
-      const args = open.option.args;
-      const typedEnd = values.length;
-      const given = typedEnd - open.start;
-      if (given < minArgs(args)) {
+    const use = this.open.use;
+    if (use) {
+      this.open.use = null;
+      if (use.values.length < minArgs(use.option.args)) {
         this.failTooFewValues();
       } else {
-        addDefaults(values, args, given);
-      }
-      if (hasParse(args)) {
-        this.noteUse(values, typedEnd);
+        use.filled = true;
       }
     }
-  }
-
-  /**
-   * Keep the values the open option just finished taking, for its parser.
-   * It's a method of its own so that a cold parse of a line without such an
-   * option doesn't compile it.
-   */
-  private noteUse(values: string[], typedEnd: number): void {
-    const { option, name, attachedStart, token, start } = this.open;
-    // A value attached to the option is in its word, and the rest each
-    // follow in a word of their own.
-    const first = attachedStart === -1 ? token + 1 : token;
-    const tokens: number[] = [];
-    for (let i = start; i < typedEnd; i++) {
-      tokens.push(first + i - start);
-    }
-    (this.toParse ??= []).push({
-      args: option.args,
-      option: name,
-      values,
-      start,
-      typedEnd,
-      end: values.length,
-      tokens,
-      tokenStart: attachedStart === -1 ? undefined : attachedStart,
-    });
   }
 
   /**
@@ -390,7 +346,7 @@ class Scanner {
     if (option.isRepeatable && this.optionUses.atLimit(option)) {
       this.fail(tooManyRepetitions);
     }
-    const optionValues = this.optionUses.add(option, this.at, this.scope);
+    const use = this.optionUses.add(option, name, this.at, this.scope);
     const max = maxArgs(option.args);
     this.open = {
       option,
@@ -400,9 +356,7 @@ class Scanner {
       // Options that require a separator only take attached values.
       separateMax: option.requiresSeparator ? 0 : max,
       token: this.at,
-      attachedStart: -1,
-      values: max > 0 ? optionValues : null,
-      start: optionValues.length,
+      use: max > 0 ? use : null,
     };
   }
 
@@ -417,8 +371,8 @@ class Scanner {
     const name = open.name;
     open.count += 1;
     open.min = open.separateMax = 0;
-    open.attachedStart = start;
-    if (!open.values) {
+    const use = open.use;
+    if (!use) {
       this.fail(takesNoArguments(name), this.at, start);
       return;
     }
@@ -426,7 +380,9 @@ class Scanner {
     if (problem) {
       this.fail(problem);
     }
-    open.values.push(word.slice(start));
+    use.start = start;
+    use.values.push(word.slice(start));
+    use.tokens.push(this.at);
   }
 
   /** Read `--`. Every word after it is an argument. */
@@ -504,13 +460,18 @@ class Scanner {
       addDefaults(this.args, command.args, given);
     }
     // No argument's parser runs for an option action, which reads what was typed.
-    if (!skipsChecks && (this.toParse || this.scope.hasParse || hasParse(command.args))) {
+    if (!skipsChecks && (this.scope.hasParse || hasParse(command.args) || this.usesParse())) {
       return this.parsed(problems, given);
     }
     if (problems) {
       throw new ParseError(problems);
     }
-    return this.result(null);
+    return this.result(null, null);
+  }
+
+  /** Whether an option used has an argument with a parser. */
+  private usesParse(): boolean {
+    return this.optionUses.uses.some((use) => hasParse(use.option.args));
   }
 
   /**
@@ -518,30 +479,51 @@ class Scanner {
    * of its own so that a cold parse without one doesn't compile it.
    */
   private async parsed(problems: Problem[] | null, typedArgs: number): Promise<ParseResult> {
+    const lists: List[] = [
+      {
+        args: this.scope.command.args,
+        option: null,
+        values: this.args,
+        typed: typedArgs,
+        tokens: this.argTokens,
+      },
+    ];
+    const parsed = new Map<Use, unknown[]>();
+    for (const use of this.optionUses.uses) {
+      if (hasParse(use.option.args)) {
+        const { name, tokens, start } = use;
+        // A use with too few values isn't filled, and its problem is reported with any rejections.
+        const values = valuesOf(use);
+        parsed.set(use, values);
+        lists.push({ args: use.option.args, option: name, values, typed: use.values.length, tokens, start });
+      }
+    }
     // The defaults of an option that wasn't used go through its parser too,
     // since an action can read them.
-    const unused = this.scope.hasParse ? this.optionUses.unusedWithParse(this.scope) : [];
-    const args: Given = {
-      args: this.scope.command.args,
-      option: null,
-      values: this.args,
-      start: 0,
-      typedEnd: typedArgs,
-      end: this.args.length,
-      tokens: this.argTokens,
-    };
-    const given = this.toParse ? [args, ...this.toParse] : [args];
-    const defaults = await parseValues({ context: this.ctx(), problems, given, unused });
-    return this.result(defaults);
+    const defaults = new Map<Option, unknown[]>();
+    if (this.scope.hasParse) {
+      for (const option of this.optionUses.unusedWithParse(this.scope)) {
+        const values = unusedDefaults(option);
+        if (values) {
+          defaults.set(option, values);
+          lists.push({ args: option.args, option: optionNames(option), values, typed: 0, tokens: [] });
+        }
+      }
+    }
+    await parseValues(this.ctx(), problems, lists);
+    return this.result(parsed, defaults);
   }
 
-  private result(defaults: Map<Option, unknown[]> | null): ParseResult {
+  private result(
+    parsed: ReadonlyMap<Use, unknown[]> | null,
+    defaults: ReadonlyMap<Option, unknown[]> | null,
+  ): ParseResult {
     return {
       path: this.scope.path,
       action: this.optionUses.action ?? this.scope.command.action,
       args: this.args,
       argSeparatorIndex: this.argSeparatorIndex,
-      options: this.optionUses.reader(this.scope, defaults),
+      options: this.optionUses.reader(this.scope, parsed, defaults),
     };
   }
 
@@ -588,7 +570,7 @@ class Scanner {
         args: this.args,
         argSeparatorIndex: this.argSeparatorIndex,
         // The spec's types say what each value is. Here every value is a string.
-        options: this.optionUses.reader(this.scope, null) as OptionArgs,
+        options: this.optionUses.reader(this.scope, null, null) as OptionArgs,
       },
       directives: this.directives,
       optionsAllowed: this.optionsAllowed,
@@ -757,7 +739,8 @@ class Scanner {
     const kind = token.kind;
     if (kind === "value") {
       this.open.count += 1;
-      this.open.values!.push(word);
+      this.open.use!.values.push(word);
+      this.open.use!.tokens.push(this.at);
     } else if (kind === "subcommand") {
       this.endOption();
       this.open = noOpenOption;
