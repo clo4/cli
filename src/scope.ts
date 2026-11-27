@@ -91,6 +91,8 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
   readonly local: Option[] = [];
   /** Persistent options from every command on the path, in definition order. */
   readonly persistent: Option[] = [];
+  /** The index on {@link path} of the command that defines each of {@link persistent}. */
+  private readonly persistentAt: number[] = [];
   /**
    * Persistent subcommands of the commands above the current one, nearest
    * command first, so a nearer one wins a name.
@@ -207,6 +209,7 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
         const parses = hasParse(option.args);
         if (option.isPersistent) {
           this.persistent.push(option);
+          this.persistentAt.push(this.commands.length - 1);
           this.persistentRequired ||= required;
           this.persistentParse ||= parses;
         } else {
@@ -288,6 +291,15 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
       }
     }
     return null;
+  }
+
+  /**
+   * The index on {@link path} of the command that defines `option`, an option
+   * in effect here: the nearest one that lists it.
+   */
+  definedAt(option: Option): number {
+    const i = this.persistent.lastIndexOf(option);
+    return i === -1 ? this.path.length - 1 : this.persistentAt[i];
   }
 
   /**

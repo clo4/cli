@@ -71,18 +71,14 @@ class CommandVisit {
     return depth === this.path.length - 1 ? this.path : this.path.slice(0, depth + 1);
   }
 
-  /**
-   * Where `option`, which is in effect here, is defined: the nearest command
-   * on the path that lists it.
-   */
+  /** Where `option`, which is in effect here, is defined. */
   definition(option: Option): Definition {
-    for (let depth = this.path.length - 1; depth >= 0; depth--) {
-      const index = makeArray(this.path[depth].options).indexOf(option);
-      if (index !== -1) {
-        return { option, definedIn: this.pathTo(depth), index };
-      }
-    }
-    throw new Error("No command on the path lists the option");
+    const depth = this.scope.definedAt(option);
+    return {
+      option,
+      definedIn: this.pathTo(depth),
+      index: makeArray(this.path[depth].options).indexOf(option),
+    };
   }
 
   /** This command's options, in definition order. */

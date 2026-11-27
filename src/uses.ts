@@ -270,8 +270,9 @@ export class OptionUses {
         }
       }
       if (name !== undefined) {
-        const definedAt = option.isPersistent ? definerIndex(scope, option) : scope.path.length - 1;
-        (problems ??= []).push(new Problem(contextAt(scope, entered[definedAt]), missingOption(name)));
+        (problems ??= []).push(
+          new Problem(contextAt(scope, entered[scope.definedAt(option)]), missingOption(name)),
+        );
       }
     }
     return problems;
@@ -312,17 +313,6 @@ export class OptionUses {
       },
     };
   }
-}
-
-/** The index on the path of `scope` of the command that defines the persistent `option`. */
-function definerIndex(scope: CommandScope, option: Option): number {
-  const path = scope.path;
-  for (let i = path.length - 2; i >= 0; i--) {
-    if (asArray(path[i].options).includes(option)) {
-      return i;
-    }
-  }
-  return path.length - 1;
 }
 
 /** Each of `names` with the option it refers to at `scope`, leaving out a second name of the same option. */
