@@ -399,3 +399,14 @@ test("scan: a persistent subcommand listed at two levels is one subcommand", asy
   const next = await readNext(spec, ["c", "d"], "");
   expect(next.subcommands().map(({ command }) => command)).toEqual([p]);
 });
+
+test("scan: a command doesn't inherit a persistent subcommand it lists as its own", async () => {
+  // `d` lists the root's `p` as its own, two levels below the root.
+  const p: Subcommand = { name: "p", isPersistent: true };
+  const spec: Spec = {
+    name: "test",
+    subcommands: [p, { name: "c", subcommands: [{ name: "d", subcommands: [p] }] }],
+  };
+  const next = await readNext(spec, ["c", "d"], "");
+  expect(next.subcommands().map(({ command }) => command)).toEqual([p]);
+});

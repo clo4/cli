@@ -171,21 +171,26 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
     const parentSubcommands = this.command.subcommands;
     if (parentSubcommands) {
       // Nearest first, so these go in front of the ones inherited from above.
-      // A subcommand listed at two levels is inherited once, and not at all
-      // by a command that lists it as its own.
+      // A subcommand listed at two levels is inherited once.
       const inherited = this.inheritedSubcommands;
       let at = 0;
       for (let i = 0; i < parentSubcommands.length; i++) {
         const sub = parentSubcommands[i];
-        if (!sub.isPersistent) {
-          continue;
-        }
-        const farther = inherited.indexOf(sub, at);
-        if (farther !== -1) {
-          inherited.splice(farther, 1);
-        }
-        if (!command.subcommands?.includes(sub)) {
+        if (sub.isPersistent) {
+          const farther = inherited.indexOf(sub, at);
+          if (farther !== -1) {
+            inherited.splice(farther, 1);
+          }
           inherited.splice(at++, 0, sub);
+        }
+      }
+    }
+    // A command doesn't inherit what it lists as its own, from any level above.
+    const own = command.subcommands;
+    if (own) {
+      for (let i = this.inheritedSubcommands.length - 1; i >= 0; i--) {
+        if (own.includes(this.inheritedSubcommands[i])) {
+          this.inheritedSubcommands.splice(i, 1);
         }
       }
     }
