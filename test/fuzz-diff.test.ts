@@ -289,6 +289,7 @@ async function sharedShapes(theirs: Version): Promise<GenerateOptions & { rules:
     persistentSubcommands: await reaches(theirs, persistent, ["a", "p"], 3),
     hiddenSubcommands: !(await reaches(theirs, hidden, ["h"], 2)),
     rules: await reaches(theirs, rules, ["--root", "sub", "--x"], 2),
+    sharing: true,
   };
 }
 

@@ -11,7 +11,7 @@ import { complete } from "../src/complete.js";
 import { ParseError } from "../src/errors.js";
 import { parse, readNext, tokenReader } from "../src/parse.js";
 import type { NextToken } from "../src/parse.js";
-import { formStart } from "../src/scope.js";
+import { formStart } from "../src/forms.js";
 import type { Directives } from "../src/scope.js";
 import type { Option, Spec, Subcommand } from "../src/types.js";
 import { minArgs } from "../src/args.js";
@@ -24,7 +24,7 @@ import { readToken, specCheckError } from "./helpers.js";
 
 vi.setConfig({ testTimeout: TIMEOUT });
 
-const shapes: GenerateOptions = { persistentSubcommands: true, hiddenSubcommands: true };
+const shapes: GenerateOptions = { persistentSubcommands: true, hiddenSubcommands: true, sharing: true };
 
 /** What the directives should be after following `path`, worked out separately from the parser. */
 function expectedDirectives(path: readonly (Spec | Subcommand)[]): Directives {
@@ -95,8 +95,9 @@ async function usedNames(spec: Spec, input: readonly string[]): Promise<Set<stri
     if (token.kind !== "options") {
       continue;
     }
+    // An option's values are stored under its ref too.
     for (const { option } of token.uses) {
-      for (const name of asArray(option?.name)) {
+      for (const name of [...asArray(option?.name), ...asArray(option?.ref)]) {
         names.add(name);
       }
     }
@@ -376,7 +377,7 @@ function optionsNamed(spec: Subcommand, name: string): Option[] {
   const found: Option[] = [];
   const visit = (command: Subcommand) => {
     for (const option of command.options ?? []) {
-      if (asArray(option.name).includes(name)) {
+      if (asArray(option.name).includes(name) || option.ref === name) {
         found.push(option);
       }
     }

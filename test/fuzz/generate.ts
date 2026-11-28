@@ -126,6 +126,15 @@ export interface GenerateOptions {
    * own, so the spec is otherwise the same as without them.
    */
   help?: boolean;
+  /**
+   * Reuse objects the way a spec written by hand does: list an option of a
+   * command above again, the same object or a copy that repeats differently,
+   * list a persistent subcommand of a
+   * command above again lower down, and give some options a ref, a few of
+   * them the same one. Like defaults, these come from a random generator of
+   * their own, so the spec is otherwise the same as without them.
+   */
+  sharing?: boolean;
 }
 
 // Odd values too, so a default that looks like an option or `--` can't change
@@ -165,6 +174,7 @@ export function generator(seed: number, options: GenerateOptions = {}) {
   const defaults = random(seed ^ 0x5eed);
   const kinds = random(seed ^ 0x5ab5);
   const extras = random(seed ^ 0x4e1b);
+  const sharing = random(seed ^ 0x54a2);
   /**
    * A description, sometimes with a last line of a random length, so a
    * default lands on either side of the 68-character limit.
@@ -303,7 +313,61 @@ export function generator(seed: number, options: GenerateOptions = {}) {
     return c;
   };
 
-  const spec = (): Spec => ({ name: "fuzz", ...command(0) }) as Spec;
+  /** Whether `target` is `from` or a command below it. */
+  const contains = (from: Subcommand, target: Spec | Subcommand, seen = new Set<Subcommand>()): boolean => {
+    if (from === target) {
+      return true;
+    }
+    if (seen.has(from)) {
+      return false;
+    }
+    seen.add(from);
+    return (from.subcommands ?? []).some((sub) => contains(sub, target, seen));
+  };
+
+  /**
+   * Reuse objects in `c` and below it, where `above` are the commands from
+   * the root to `c`'s parent. See {@link GenerateOptions.sharing}. Only a
+   * subcommand that doesn't contain `c` is listed in it, so the spec has no
+   * cycle.
+   */
+  const share = (c: Spec | Subcommand, above: (Spec | Subcommand)[], visited: Set<Spec | Subcommand>) => {
+    if (visited.has(c)) {
+      return;
+    }
+    visited.add(c);
+    const command = c as { options?: Option[]; subcommands?: Subcommand[] };
+    const options = above.flatMap((a) => a.options ?? []);
+    if (options.length > 0 && sharing.chance(0.3)) {
+      // The same object, or a copy with the same names that repeats differently.
+      const option = sharing.pick(options);
+      const repeats: Option["isRepeatable"][] = [undefined, true, 1 + sharing.int(3)];
+      const copy: Option = { ...option, isRepeatable: sharing.pick(repeats) };
+      command.options = [...(command.options ?? []), sharing.chance(0.5) ? option : copy];
+    }
+    for (const option of command.options ?? []) {
+      if (option.ref === undefined && sharing.chance(0.15)) {
+        (option as { ref?: string }).ref = sharing.pick(["r1", "r2", "r3", `r${sharing.int(1000)}`]);
+      }
+    }
+    const persistent = above.flatMap((a) =>
+      (a.subcommands ?? []).filter((sub) => sub.isPersistent && !contains(sub, c)),
+    );
+    if (persistent.length > 0 && sharing.chance(0.2)) {
+      command.subcommands = [...(command.subcommands ?? []), sharing.pick(persistent)];
+    }
+    for (const sub of command.subcommands ?? []) {
+      share(sub, [...above, c], visited);
+    }
+  };
+
+  const spec = (): Spec => {
+    const s = { name: "fuzz", ...command(0) } as Spec;
+    if (options.sharing) {
+      share(s, [], new Set());
+    }
+    return s;
+  };
 
   /**
    * The exact names of a few nested subcommands from the top of `s`, then
