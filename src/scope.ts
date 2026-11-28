@@ -1,13 +1,9 @@
 import type { Option, Spec, Subcommand } from "./types.js";
-import {
-  ambiguousCommand,
-  emptyCommand,
-  incorrectSeparator,
-  missingSeparator,
-  unknownCommand,
-} from "./errors.js";
+import { ambiguousCommand, emptyCommand, unknownCommand } from "./errors.js";
 import type { DidYouMean } from "./errors.js";
 import { hasParse, maxArgs, minArgs } from "./args.js";
+import { join } from "./forms.js";
+import type { OptionForm } from "./forms.js";
 import { asArray } from "./util.js";
 
 /** The parser directives in effect for a command, with defaults filled in. */
@@ -48,19 +44,6 @@ export interface LiveOption {
 export interface LiveSubcommand {
   command: Subcommand;
   names: readonly string[];
-}
-
-/** How one name of an option is written with its value, at one command. */
-export interface OptionForm {
-  name: string;
-  /**
-   * What joins the name to the option's first value in the same word, or null
-   * if the value is the next word. It's the required separator for an option
-   * that requires one, and "" for an option named "-" or "+", which reads its
-   * value straight after the name, like `-5`. It's null for an option without
-   * arguments.
-   */
-  join: string | null;
 }
 
 /** What each name means at one command. See {@link CommandScope.names}. */
@@ -188,10 +171,21 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
     const parentSubcommands = this.command.subcommands;
     if (parentSubcommands) {
       // Nearest first, so these go in front of the ones inherited from above.
+      // A subcommand listed at two levels is inherited once, and not at all
+      // by a command that lists it as its own.
+      const inherited = this.inheritedSubcommands;
       let at = 0;
       for (let i = 0; i < parentSubcommands.length; i++) {
-        if (parentSubcommands[i].isPersistent) {
-          this.inheritedSubcommands.splice(at++, 0, parentSubcommands[i]);
+        const sub = parentSubcommands[i];
+        if (!sub.isPersistent) {
+          continue;
+        }
+        const farther = inherited.indexOf(sub, at);
+        if (farther !== -1) {
+          inherited.splice(farther, 1);
+        }
+        if (!command.subcommands?.includes(sub)) {
+          inherited.splice(at++, 0, sub);
         }
       }
     }
@@ -252,7 +246,8 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
    * list. A name enters one subcommand: the command's own first, then the
    * inherited ones, nearest first. A nearer one takes a name one name at a
    * time, so with an own `x` and an inherited `x`/`y`, the inherited one is
-   * still `y`.
+   * still `y`. The other way would drop an inherited subcommand once any of
+   * its names is taken, and make the parser refuse its other names too.
    */
   private get names(): Names {
     return (this.table ??= this.tabulate());
@@ -260,13 +255,17 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
 
   private tabulate(): Names {
     const options = new Map<string, Option>();
-    const refs = new Map<string, Option>();
     for (const option of this.persistent.concat(this.local)) {
       const names = asArray(option.name);
       for (let i = 0; i < names.length; i++) {
         options.set(names[i], option);
       }
-      if (option.ref !== undefined) {
+    }
+    // A ref is unique on a valid spec. On another, the first local option
+    // with it wins, then the first persistent one.
+    const refs = new Map<string, Option>();
+    for (const option of this.local.concat(this.persistent)) {
+      if (option.ref !== undefined && !refs.has(option.ref)) {
         refs.set(option.ref, option);
       }
     }
@@ -324,8 +323,8 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
    * The subcommands the next word can name, each with the names that still
    * refer to it: the current command's own, with every name, then the
    * inherited ones, nearest first, with the names nothing nearer takes.
-   * Hidden ones are included. An own name another own command takes first is
-   * a mistake in the spec, which the spec checks report.
+   * Hidden ones are included. An own command keeps every name, even one an
+   * earlier own command takes first, so the spec checks can report it.
    */
   subcommands(): LiveSubcommand[] {
     const own: readonly Subcommand[] = this.command.subcommands ?? [];
@@ -333,7 +332,7 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
     const commands = this.names.commands;
     for (const command of this.inheritedSubcommands) {
       const names = asArray(command.name).filter((name) => commands.get(name) === command);
-      if (names.length > 0 && !own.includes(command)) {
+      if (names.length > 0) {
         live.push({ command, names });
       }
     }
@@ -342,8 +341,8 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
 
   /**
    * Why `word` names no subcommand here, as an error message and suggestions.
-   * It's for a word {@link token} read as no subcommand, matched the same
-   * way.
+   * It's for a word {@link subcommand} matched to no subcommand, matched
+   * the same way.
    */
   unmatched(word: string, exactOnly: boolean): { message: string; didYouMean?: DidYouMean } {
     const allowPrefix = this.directives.subcommandsMatchUniquePrefix && !exactOnly;
@@ -418,7 +417,7 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
       for (let j = 0; j < names.length; j++) {
         const name = names[j];
         if (owner.get(name) === option && !(matching && this.subcommand(name, matching))) {
-          forms.push({ name, join: this.join(option, name) });
+          forms.push({ name, join: join(option, name, this.directives) });
         }
       }
       if (forms.length > 0) {
@@ -426,59 +425,6 @@ export class CommandScope<Root extends Spec | Subcommand = Spec | Subcommand> {
       }
     }
     return picked;
-  }
-
-  /*
-   * How an option is written with its value, and how the parser splits a
-   * word into an option name and a value. Both use the option arg separators
-   * in effect, so what help shows and completion offers is what the parser
-   * reads, as long as every separator an option requires is one of them. The
-   * spec checker reports one that isn't.
-   */
-
-  /**
-   * What joins `option`, written as `name`, to its first value here. See
-   * {@link OptionForm.join}. Help shows the forms, completion offers them,
-   * and the spec checker reads each one back through the parser.
-   * {@link formStart} and {@link writeForm} turn a form into words.
-   */
-  private join(option: Option, name: string): string | null {
-    if (maxArgs(option.args) === 0) {
-      return null;
-    }
-    if (option.requiresSeparator) {
-      return this.requiredSeparator(option);
-    }
-    return !this.directives.flagsArePosixNoncompliant && (name === "-" || name === "+") ? "" : null;
-  }
-
-  /**
-   * The separator that must come between `option` and its value, or null if
-   * it can take a value as a separate word.
-   */
-  requiredSeparator(option: Option): string | null {
-    const required = option.requiresSeparator;
-    return required === true ? this.firstSeparator : (required ?? null);
-  }
-
-  /** The separator an option that requires any of them is written with: the first one in effect. */
-  private get firstSeparator(): string {
-    return this.directives.optionArgSeparators[0] ?? "=";
-  }
-
-  /**
-   * Why `option`, used as `name`, can't take a value given after `separator`,
-   * or null if it can. A separate word has the separator "".
-   */
-  separatorProblem(option: Option, name: string, separator: string): string | null {
-    const required = option.requiresSeparator;
-    if (required === true) {
-      return separator === "" ? missingSeparator(this.firstSeparator, name) : null;
-    }
-    if (required !== undefined && separator !== required) {
-      return incorrectSeparator(required, separator);
-    }
-    return null;
   }
 }
 
@@ -559,25 +505,6 @@ export async function loadAll<C extends Spec | Subcommand>(
     all.push(below);
   }
   return changed ? { ...command, subcommands: all as unknown as C["subcommands"] } : command;
-}
-
-/**
- * What a user types of `form` up to its first value: the name, and the join
- * too if the value goes in the same word.
- */
-export function formStart(form: OptionForm): string {
-  return form.join === null ? form.name : form.name + form.join;
-}
-
-/**
- * The words that write `form` with `values`. The first value goes in the
- * name's word if the form joins it, and the rest are words of their own.
- */
-export function writeForm(form: OptionForm, values: readonly string[]): string[] {
-  if (form.join === null || values.length === 0) {
-    return [form.name, ...values];
-  }
-  return [formStart(form) + values[0], ...values.slice(1)];
 }
 
 const optionKeys = new WeakMap<Option, string>();

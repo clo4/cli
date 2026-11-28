@@ -1,7 +1,6 @@
 import type { Action, Arg, CommandPath, Option, OptionArgs, Spec, Subcommand, SuggestInit } from "./types.js";
-import { addDefaults, argAt, hasParse, maxArgs, minArgs, unusedDefaults } from "./args.js";
+import { addDefaults, argAt, hasParse, maxArgs, minArgs } from "./args.js";
 import {
-  optionNames,
   ParseError,
   Problem,
   separatorAfterArguments,
@@ -14,11 +13,13 @@ import {
 } from "./errors.js";
 import type { ErrorContext } from "./errors.js";
 import { anyName, CommandScope, exactName } from "./scope.js";
-import type { Directives, LiveSubcommand, OptionForm, SubcommandMatching } from "./scope.js";
-import { OptionUses, valuesOf } from "./uses.js";
+import type { Directives, LiveSubcommand, SubcommandMatching } from "./scope.js";
+import { optionsIn, separatorProblem } from "./forms.js";
+import type { OptionForm } from "./forms.js";
+import { addValue, endUse, OptionUses } from "./uses.js";
 import type { Use } from "./uses.js";
 import { parseValues } from "./values.js";
-import type { List } from "./values.js";
+import type { ValueList } from "./values.js";
 
 export interface ParseResult {
   /** The positional arguments: each one a string, or what its parser gave. */
@@ -122,27 +123,21 @@ export type Token =
   /** A positional argument of the command, for `arg`, or for none if the command has no room for it. */
   | { kind: "argument"; arg: Arg | undefined };
 
-/** A token of one or more options. */
-type OptionsToken = Extract<Token, { kind: "options" }>;
-
 // `--` is the same token every time, made once and shared.
 const separatorToken: Token = Object.freeze({ kind: "separator" });
 
 /**
- * The last option used, which later words can be values of. `count` is how
- * many separate words it has taken as values, `min` how many it needs, and
- * `separateMax` how many it can take.
+ * The last option used, which later words can be values of: its use, and
+ * whether it's still taking values. `count` is how many it has taken, `min`
+ * how many it needs, and `separateMax` how many it can take as words of their
+ * own.
  */
 interface OpenOption {
-  readonly option: Option;
-  readonly name: string;
+  readonly use: Use;
+  taking: boolean;
   count: number;
   min: number;
   separateMax: number;
-  /** The index of the option's token. */
-  readonly token: number;
-  /** The use its values go in, or null for an option that takes none, or once it has ended. */
-  use: Use | null;
 }
 
 /**
@@ -150,13 +145,19 @@ interface OpenOption {
  * reads its option. It's frozen because every scanner shares it.
  */
 const noOpenOption: OpenOption = Object.freeze({
-  option: Object.freeze({ name: "" }),
-  name: "",
+  use: Object.freeze({
+    option: Object.freeze({ name: "" }),
+    name: "",
+    token: -1,
+    args: undefined,
+    values: [],
+    typed: 0,
+    tokens: [],
+  }),
+  taking: false,
   count: 0,
   min: 0,
   separateMax: 0,
-  token: -1,
-  use: null,
 });
 
 /**
@@ -317,16 +318,13 @@ class Scanner {
   }
 
   // Every word except an option's value, or an unknown option, ends the
-  // previous option. With every value it needs, the defaults of the optional
-  // arguments that weren't given fill in, so a bare `--inspect` gets its port.
+  // previous option.
   private endOption(): void {
-    const use = this.open.use;
-    if (use) {
-      this.open.use = null;
-      if (use.values.length < minArgs(use.option.args)) {
+    const open = this.open;
+    if (open.taking) {
+      open.taking = false;
+      if (!endUse(open.use)) {
         this.failTooFewValues();
-      } else {
-        use.filled = true;
       }
     }
   }
@@ -337,7 +335,7 @@ class Scanner {
    * option gets its values doesn't compile it.
    */
   private failTooFewValues(): void {
-    const { name, option, token } = this.open;
+    const { name, option, token } = this.open.use;
     this.fail(tooFewOptionArguments(name, minArgs(option.args), maxArgs(option.args)), token);
   }
 
@@ -349,14 +347,12 @@ class Scanner {
     const use = this.optionUses.add(option, name, this.at, this.scope);
     const max = maxArgs(option.args);
     this.open = {
-      option,
-      name,
+      use,
+      taking: max > 0,
       count: 0,
       min: minArgs(option.args),
       // Options that require a separator only take attached values.
       separateMax: option.requiresSeparator ? 0 : max,
-      token: this.at,
-      use: max > 0 ? use : null,
     };
   }
 
@@ -368,21 +364,18 @@ class Scanner {
    */
   private addAttachedValue(word: string, start: number, separator: string): void {
     const open = this.open;
-    const name = open.name;
+    const { option, name } = open.use;
     open.count += 1;
     open.min = open.separateMax = 0;
-    const use = open.use;
-    if (!use) {
+    if (!open.taking) {
       this.fail(takesNoArguments(name), this.at, start);
       return;
     }
-    const problem = this.scope.separatorProblem(open.option, name, separator);
+    const problem = separatorProblem(option, name, separator, this.directives);
     if (problem) {
       this.fail(problem);
     }
-    use.start = start;
-    use.values.push(word.slice(start));
-    use.tokens.push(this.at);
+    addValue(open.use, word.slice(start), this.at, start);
   }
 
   /** Read `--`. Every word after it is an argument. */
@@ -460,70 +453,38 @@ class Scanner {
       addDefaults(this.args, command.args, given);
     }
     // No argument's parser runs for an option action, which reads what was typed.
-    if (!skipsChecks && (this.scope.hasParse || hasParse(command.args) || this.usesParse())) {
+    if (!skipsChecks && (this.scope.hasParse || hasParse(command.args) || this.optionUses.parses)) {
       return this.parsed(problems, given);
     }
     if (problems) {
       throw new ParseError(problems);
     }
-    return this.result(null, null);
-  }
-
-  /** Whether an option used has an argument with a parser. */
-  private usesParse(): boolean {
-    return this.optionUses.uses.some((use) => hasParse(use.option.args));
+    return this.result();
   }
 
   /**
    * {@link finish}, for a command line with an argument's parser to run. It's a method
    * of its own so that a cold parse without one doesn't compile it.
    */
-  private async parsed(problems: Problem[] | null, typedArgs: number): Promise<ParseResult> {
-    const lists: List[] = [
-      {
-        args: this.scope.command.args,
-        option: null,
-        values: this.args,
-        typed: typedArgs,
-        tokens: this.argTokens,
-      },
-    ];
-    const parsed = new Map<Use, unknown[]>();
-    for (const use of this.optionUses.uses) {
-      if (hasParse(use.option.args)) {
-        const { name, tokens, start } = use;
-        // A use with too few values isn't filled, and its problem is reported with any rejections.
-        const values = valuesOf(use);
-        parsed.set(use, values);
-        lists.push({ args: use.option.args, option: name, values, typed: use.values.length, tokens, start });
-      }
-    }
-    // The defaults of an option that wasn't used go through its parser too,
-    // since an action can read them.
-    const defaults = new Map<Option, unknown[]>();
-    if (this.scope.hasParse) {
-      for (const option of this.optionUses.unusedWithParse(this.scope)) {
-        const values = unusedDefaults(option);
-        if (values) {
-          defaults.set(option, values);
-          lists.push({ args: option.args, option: optionNames(option), values, typed: 0, tokens: [] });
-        }
-      }
-    }
-    await parseValues(this.ctx(), problems, lists);
-    return this.result(parsed, defaults);
+  private async parsed(problems: Problem[] | null, typed: number): Promise<ParseResult> {
+    const args: ValueList = {
+      args: this.scope.command.args,
+      name: null,
+      values: this.args,
+      typed,
+      tokens: this.argTokens,
+    };
+    await parseValues(this.ctx(), problems, [args, ...this.optionUses.toParse(this.scope)]);
+    return this.result();
   }
 
-  private result(
-    parsed: ReadonlyMap<Use, unknown[]> | null,
-    defaults: ReadonlyMap<Option, unknown[]> | null,
-  ): ParseResult {
+  private result(): ParseResult {
     return {
       path: this.scope.path,
       action: this.optionUses.action ?? this.scope.command.action,
       args: this.args,
       argSeparatorIndex: this.argSeparatorIndex,
-      options: this.optionUses.reader(this.scope, parsed, defaults),
+      options: this.optionUses.reader(this.scope),
     };
   }
 
@@ -546,7 +507,7 @@ class Scanner {
    */
   next(partial: string): NextToken {
     const { count, min, separateMax } = this.open;
-    const open = count < separateMax ? this.open.option : null;
+    const open = count < separateMax ? this.open.use.option : null;
     const command = this.scope.command;
     let attached: NextToken["attached"] = null;
     let partialIsOption = false;
@@ -557,7 +518,7 @@ class Scanner {
         // Completion offers values only for a value the option accepts there.
         const { start, separator, arg } = token.attached;
         const { option, name } = token.uses[token.uses.length - 1];
-        if (option && arg && this.scope.separatorProblem(option, name, separator) === null) {
+        if (option && arg && separatorProblem(option, name, separator, this.directives) === null) {
           attached = { option, arg, prefix: partial.slice(0, start), value: partial.slice(start) };
         }
       }
@@ -570,7 +531,7 @@ class Scanner {
         args: this.args,
         argSeparatorIndex: this.argSeparatorIndex,
         // The spec's types say what each value is. Here every value is a string.
-        options: this.optionUses.reader(this.scope, null, null) as OptionArgs,
+        options: this.optionUses.reader(this.scope) as OptionArgs,
       },
       directives: this.directives,
       optionsAllowed: this.optionsAllowed,
@@ -611,7 +572,7 @@ class Scanner {
     if (command) {
       return { kind: "subcommand", command };
     }
-    const options = this.optionsAllowed ? this.optionsIn(word) : null;
+    const options = this.optionsAllowed ? optionsIn(word, this.scope) : null;
     // Whether the open option can take this word as a value.
     const open = this.open;
     const hasRoom = open.count < open.separateMax;
@@ -624,104 +585,8 @@ class Scanner {
     // open option if that has room. Only an option that takes separate words
     // has room, so the value needs no separator check.
     return hasRoom
-      ? { kind: "value", option: open.option, arg: argAt(open.option.args, open.count) }
+      ? { kind: "value", option: open.use.option, arg: argAt(open.use.args, open.count) }
       : this.argument();
-  }
-
-  /**
-   * The options `word` uses, if it's written like an option, or null. A word
-   * written like an option whose first name refers to no option is still
-   * options, with a null option for that name. {@link peek} reads it as an
-   * unknown option, or as a value if the open option has room for one.
-   */
-  private optionsIn(word: string): OptionsToken | null {
-    const { optionArgSeparators: separators, flagsArePosixNoncompliant: noncompliant } = this.directives;
-    const first = word.charCodeAt(0);
-    const isDoubleDash = first === 45 /* - */ && word.charCodeAt(1) === 45;
-
-    if (!noncompliant && word.length > 1 && (first === 45 || first === 43) /* + */ && !isDoubleDash) {
-      return this.shortOptions(word);
-    }
-
-    if (!noncompliant && !(word.length > 2 && isDoubleDash)) {
-      return null;
-    }
-    // A word like `--name` or `--name=value`, or any word when options
-    // aren't POSIX compliant. The separator that appears first splits it, so
-    // the value can contain the other separators. When two separators start
-    // at the same place, the longer one wins.
-    let separator = "";
-    let index = -1;
-    for (let i = 0; i < separators.length; i++) {
-      const candidate = separators[i];
-      const at = word.indexOf(candidate);
-      if (
-        at !== -1 &&
-        (index === -1 || at < index || (at === index && candidate.length > separator.length))
-      ) {
-        separator = candidate;
-        index = at;
-      }
-    }
-    const name = separator ? word.slice(0, index) : word;
-    const option = this.scope.resolve(name);
-    // When options aren't POSIX compliant, no word looks like an option, so
-    // one that isn't an option is an argument.
-    if (!option && noncompliant) {
-      return null;
-    }
-    const attached =
-      option && separator ? { start: index + separator.length, separator, arg: argAt(option.args, 0) } : null;
-    return { kind: "options", uses: [{ option, name }], attached };
-  }
-
-  /**
-   * The token a word like `-abc`, `+x` or `-ovalue` is. See {@link optionsIn}.
-   * It's a method of its own so that a cold parse of a line without one
-   * doesn't compile it.
-   */
-  private shortOptions(word: string): Extract<Token, { kind: "options" }> {
-    const separators = this.directives.optionArgSeparators;
-    // A single dash or plus option takes the rest of the word as its value
-    // if it takes arguments and the first character after it isn't an option.
-    const leadingChar = word[0];
-    const dashOption = this.scope.resolve(leadingChar);
-    if (dashOption?.args && !this.scope.resolve(word.slice(0, 2))) {
-      return {
-        kind: "options",
-        uses: [{ option: dashOption, name: leadingChar }],
-        attached: { start: 1, separator: "", arg: argAt(dashOption.args, 0) },
-      };
-    }
-    // Otherwise it's chained short options. An option that takes arguments
-    // takes the rest of the word as its value, after a separator if one
-    // follows. So does an option without arguments that a separator follows,
-    // so that `-v=1` fails like `--verbose=1`, unless the next character is
-    // an option.
-    const uses: { option: Option | null; name: string }[] = [];
-    for (let char = 1; char < word.length; char++) {
-      const name = leadingChar + word[char];
-      const option = this.scope.resolve(name);
-      uses.push({ option, name });
-      if (!option || char === word.length - 1) {
-        continue;
-      }
-      let separator = "";
-      for (let i = 0; i < separators.length; i++) {
-        if (word.startsWith(separators[i], char + 1)) {
-          separator = separators[i];
-          break;
-        }
-      }
-      if (option.args || (separator && !this.scope.resolve(leadingChar + word[char + 1]))) {
-        return {
-          kind: "options",
-          uses,
-          attached: { start: char + separator.length + 1, separator, arg: argAt(option.args, 0) },
-        };
-      }
-    }
-    return { kind: "options", uses, attached: null };
   }
 
   /** The token of an argument read next. */
@@ -739,8 +604,7 @@ class Scanner {
     const kind = token.kind;
     if (kind === "value") {
       this.open.count += 1;
-      this.open.use!.values.push(word);
-      this.open.use!.tokens.push(this.at);
+      addValue(this.open.use, word, this.at);
     } else if (kind === "subcommand") {
       this.endOption();
       this.open = noOpenOption;

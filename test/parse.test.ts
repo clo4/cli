@@ -1959,3 +1959,25 @@ test("parse: an option's rules refer to the options its own command can use", as
     "--b can't be used together with -v",
   );
 });
+
+test("parse: only uses of a repeatable copy count toward its limit", async () => {
+  // The root's `-v` and the subcommand's have the same names, so they're one
+  // option, but only the subcommand's copy is repeatable, twice.
+  const spec: Spec = {
+    name: "test",
+    options: [{ name: "-v", ref: "rootV", isPersistent: true }],
+    subcommands: [{ name: "sub", options: [{ name: "-v", ref: "subV", isRepeatable: 2 }] }],
+  };
+  await parse(["-v", "sub", "-v", "-v"], spec);
+  await expect(parse(["-v", "sub", "-v", "-v", "-v"], spec)).rejects.toThrow("Too many repetitions");
+});
+
+test("parse: an option takes any number of values", async () => {
+  const spec: Spec = {
+    name: "test",
+    options: [{ name: "--files", args: { name: "file", isVariadic: true } }],
+  };
+  const files = Array.from({ length: 200_000 }, (_, i) => `f${i}`);
+  const result = await parse(["--files", ...files], spec);
+  expect(result.options.all("--files")).toHaveLength(200_000);
+});

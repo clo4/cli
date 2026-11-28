@@ -21,15 +21,15 @@ import { describeThrown } from "./util.js";
  * come first, then the defaults. {@link parseValues} puts what each value
  * parses to in its place.
  */
-export interface List {
+export interface ValueList {
   args: ArgList;
   /** The option the values are for, as the user would write it, or null for positional arguments. */
-  option: string | null;
+  name: string | null;
   values: unknown[];
   /** How many of the values were typed. */
   typed: number;
   /** The index of the token each typed value is in. */
-  tokens: readonly number[];
+  tokens: number[];
   /** Where a value attached to its option starts in its token. */
   start?: number;
 }
@@ -42,7 +42,7 @@ export class Rejected {
 /** One value to parse: `list.values[index]`, which is for `arg`. What it parses to goes in its place. */
 interface Job {
   arg: Arg & { parse: StandardSchemaV1 };
-  list: List;
+  list: ValueList;
   index: number;
 }
 
@@ -71,7 +71,7 @@ export async function apply(schema: StandardSchemaV1, raw: string): Promise<unkn
 }
 
 /** Add a job for each of the values in `list` whose argument has a parser. */
-function addJobs(jobs: Job[], list: List): void {
+function addJobs(jobs: Job[], list: ValueList): void {
   for (let index = 0; index < list.values.length; index++) {
     const arg = argAt(list.args, index);
     if (arg?.parse !== undefined) {
@@ -85,7 +85,7 @@ function rejection({ arg, list, index }: Job, reason: string, context: ErrorCont
   const typed = index < list.typed;
   return invalidValue(
     list.values[index] as string,
-    targetOf(list.option, list.args, arg, index),
+    targetOf(list.name, list.args, arg, index),
     reason,
     !typed,
     { ...context, token: typed ? list.tokens[index] : undefined, start: typed ? list.start : undefined },
@@ -118,7 +118,7 @@ function targetOf(option: string | null, args: ArgList, arg: Arg, index: number)
 export async function parseValues(
   context: ErrorContext,
   problems: Problem[] | null,
-  lists: readonly List[],
+  lists: readonly ValueList[],
 ): Promise<void> {
   const jobs: Job[] = [];
   for (const list of lists) {

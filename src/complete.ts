@@ -15,7 +15,7 @@ import { parserCompletions } from "./description.js";
 import { shownDescription } from "./help.js";
 import { readNext } from "./parse.js";
 import type { NextToken } from "./parse.js";
-import { formStart } from "./scope.js";
+import { formStart } from "./forms.js";
 import { host } from "./host.js";
 import { asArray, singleOrArray } from "./util.js";
 

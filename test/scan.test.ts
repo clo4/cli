@@ -392,3 +392,10 @@ test("readNames: reads names of subcommands the way the parser reads a command l
   // Reading starts after the last command on the path.
   expect((await readNames([spec, remote], ["add"])).path).toEqual([spec, remote, add]);
 });
+
+test("scan: a persistent subcommand listed at two levels is one subcommand", async () => {
+  const p: Subcommand = { name: "p", isPersistent: true };
+  const spec: Spec = { name: "test", subcommands: [p, { name: "c", subcommands: [p, { name: "d" }] }] };
+  const next = await readNext(spec, ["c", "d"], "");
+  expect(next.subcommands().map(({ command }) => command)).toEqual([p]);
+});

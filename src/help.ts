@@ -10,7 +10,8 @@ import type {
 } from "./types.js";
 import { closestChoice } from "./closest.js";
 import { CommandScope } from "./scope.js";
-import type { LiveOption, LiveSubcommand, OptionForm } from "./scope.js";
+import type { LiveOption, LiveSubcommand } from "./scope.js";
+import type { OptionForm } from "./forms.js";
 import type { DidYouMean, Problem } from "./errors.js";
 import { readNames } from "./parse.js";
 import type { NamesRead } from "./parse.js";

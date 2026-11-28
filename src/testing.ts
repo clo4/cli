@@ -10,8 +10,9 @@
 import type { Arg, Option, SingleOrArray, Spec, Subcommand } from "./types.js";
 import { argName, maxArgs, minArgs } from "./args.js";
 import { assert, makeArray } from "./util.js";
-import { CommandScope, loadAll, optionKey, stubKeys, writeForm } from "./scope.js";
-import type { OptionForm } from "./scope.js";
+import { CommandScope, loadAll, optionKey, stubKeys } from "./scope.js";
+import { writeForm } from "./forms.js";
+import type { OptionForm } from "./forms.js";
 import { optionToString, shownDescription } from "./help.js";
 import { tokenReader } from "./parse.js";
 import type { Token } from "./parse.js";
