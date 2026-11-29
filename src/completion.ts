@@ -1,7 +1,7 @@
 /**
  * The `completion` command: a script for each shell, and the hidden command
- * those scripts use for application values. Fish generates native rules in
- * a separate module; the other shells adapt {@link complete}.
+ * those scripts use for application values. Fish and Zsh generate native rules
+ * in separate modules; the other shells adapt {@link complete}.
  *
  * @module
  */
@@ -359,8 +359,8 @@ export function formatCandidates(
       }
     }
   }
-  // Native Fish combines these records with shell paths and static rules
-  // before deciding whether a single incomplete value needs a second match.
+  // Native shells combine these records with their own paths and static rules.
+  // Keeping the incomplete flag lets each shell control its insertion suffix.
   if (nativeArgument) {
     return candidates.map(
       ({ value, description, incomplete }) => `${value}\t${description}\t${incomplete ? 1 : 0}`,
@@ -415,7 +415,7 @@ const completeCommand: Subcommand = {
     const word = emptyWord || args.length === 0 ? "" : args[args.length - 1];
     const before = emptyWord ? args : args.slice(0, -1);
     const completions = options.has("--values-only")
-      ? await completeArgument(path[0], before, word)
+      ? await completeArgument(path[0], before, word, options.has("--gate-options"))
       : await complete(path[0], before, word, {
           optionsNeedDash: options.has("--gate-options"),
         });
@@ -438,8 +438,9 @@ const completeCommand: Subcommand = {
  * Generate and load the script at shell startup. The script and its internal
  * completion protocol can change between releases.
  *
- * Fish completes static specs in the shell and starts the CLI for suggesters,
- * parser completions and unloaded commands. Other shells start the CLI on
+ * Fish and Zsh complete static specs and finite parser grammars in the shell.
+ * They start the CLI for suggesters, complex parsers and unloaded commands.
+ * Other shells start the CLI on
  * each completion request. Scripts set
  * `SHELL_COMPLETION_GENERATOR` to the shell name. Completion calls argument
  * suggesters without running the selected command's action.
@@ -459,6 +460,11 @@ export const completion: Subcommand = {
       name: "fish",
       description: "Print native Fish completions",
       loadSpec: () => import("./completion-fish.js").then((module) => module.fishCommand),
+    },
+    {
+      name: "zsh",
+      description: "Print native Zsh completions",
+      loadSpec: () => import("./completion-zsh.js").then((module) => module.zshCommand),
     },
   ],
   action({ path, args }) {

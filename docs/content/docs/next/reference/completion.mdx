@@ -3,7 +3,7 @@ title: Completion
 description: What the word being typed can become, and how an argument offers values.
 ---
 
-Completion reads the line the way the parser does, so it offers only what the parser would accept there. Fish registers native rules for static completion and calls the application for suggesters, parser-derived values and unloaded commands. The other shells adapt [`complete`](#complete). [Suggest values from application data](../guides/suggest-values.mdx) is the guide.
+Completion reads the line the way the parser does, so it offers only what the parser would accept there. Fish and Zsh register native rules for static completion and finite parser grammars, and call the application for suggesters, complex parser-derived values and unloaded commands. The other shells adapt [`complete`](#complete). [Suggest values from application data](../guides/suggest-values.mdx) is the guide.
 
 ## `complete(spec, before, word, options?)` [#complete]
 

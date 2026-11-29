@@ -12,9 +12,9 @@ import type { UserConfig } from "tsdown";
 //   * One entry per build means each output is fully self-contained (no shared
 //     chunk to load), which roughly halves index's import→finish time.
 //
-// The native Fish generator is loaded only by `completion fish`. Keep that
-// import external in the index build and build it separately as a self-contained
-// module, so an ordinary run still loads just index.js without shared chunks.
+// Native Fish and Zsh generators load only through their completion subcommands.
+// Keep those imports external in the index build and build each separately as a
+// self-contained module, so an ordinary run loads index.js without shared chunks.
 // Other shells keep their small in-process adapters.
 //
 // The package has no runtime dependencies, and the source has no static
@@ -43,9 +43,10 @@ export default defineConfig([
     entry: ["src/index.ts"],
     clean: true,
     minify: true,
-    deps: { neverBundle: ["./completion-fish.js"] },
+    deps: { neverBundle: ["./completion-fish.js", "./completion-zsh.js"] },
   },
   { ...shared, entry: ["src/completion-fish.ts"], clean: false },
+  { ...shared, entry: ["src/completion-zsh.ts"], clean: false },
   { ...shared, entry: ["src/testing.ts"], clean: false },
   { ...shared, entry: ["src/analyze.ts"], clean: false },
 ]);

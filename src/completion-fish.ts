@@ -8,171 +8,54 @@
  *
  * @module
  */
-import type { Arg, Option, Spec, Subcommand, Suggestion } from "./types.js";
-import { minArgs, maxArgs } from "./args.js";
-import { shownDescription } from "./help.js";
-import { optionKey } from "./scope.js";
+import type { Spec, Subcommand } from "./types.js";
+import { compileCompletionSpec, description, printable } from "./completion-native.js";
 import { asArray, print } from "./util.js";
 
-/** Single-quote for Fish, including a second quoting pass for `complete -a`. */
+/** Single-quote for Fish, including a second quoting pass for complete -a. */
 function quote(value: string): string {
   return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
-}
-
-function description(value: string | undefined): string {
-  return (
-    shownDescription(value)
-      ?.split("\n", 1)[0]
-      .replace(/[\t\r]/g, " ")
-      .trim() ?? ""
-  );
-}
-
-/** Candidates must fit Fish's value<Tab>description line protocol. */
-function printable(value: string): boolean {
-  return value !== "" && !/[\0\t\n\r]/.test(value);
 }
 
 /** Generate a script without entering (or importing) any lazy command. */
 export function fishScript(spec: Spec): string {
   // Encoding every code point avoids collisions between e.g. foo-bar and foo_bar.
   const prefix = `__clo4_fish_${Array.from(spec.name, (char) => char.codePointAt(0)!.toString(16)).join("_")}`;
-  const commands = new Map<Subcommand, number>();
-  const options = new Map<Option, number>();
-  const args = new Map<Arg, number>();
-  const keys = new Map<string, number>();
   const data: string[] = [];
   const rules: string[] = [];
-  const set = (group: string, id: number, field: string, values: readonly (string | number)[]) => {
-    data.push(`set -g ${prefix}_${group}_${id}_${field} ${values.map((v) => quote(String(v))).join(" ")}`);
-  };
   const register = (condition: string, candidates: string, desc = "") => {
     rules.push(
       `complete -c ${quote(spec.name)} -f -n ${quote(`${prefix}_state`)} -n ${quote(`${prefix}_${condition}`)} -a ${quote(candidates)}${desc ? ` -d ${quote(desc)}` : ""}`,
     );
   };
-  const argId = (arg: Arg): number => {
-    const known = args.get(arg);
-    if (known !== undefined) {
-      return known;
-    }
-    const id = args.size + 1;
-    args.set(arg, id);
-    set("a", id, "variadic", [arg.isVariadic ? 1 : 0]);
-    // A dynamic suggester may repeat a static name; the application preserves
-    // first occurrence and descriptions in the same order as complete().
-    const callback =
-      arg.suggest !== undefined ||
-      (arg.parse !== undefined && arg.suggestions === undefined && arg.template === undefined);
-    const lines: string[] = [];
-    const incomplete: string[] = [];
-    const seen = new Set<string>();
-    if (!callback) {
-      for (const suggestion of arg.suggestions ?? []) {
-        const value: Suggestion = typeof suggestion === "string" ? { name: suggestion } : suggestion;
-        for (const name of asArray(value.name)) {
-          if (printable(name) && !seen.has(name)) {
-            seen.add(name);
-            const desc = description(value.description);
-            lines.push(desc ? `${name}\t${desc}` : name);
-            if (value.incomplete) {
-              incomplete.push(name);
-            }
+  compileCompletionSpec(spec, {
+    data(group, id, field, values) {
+      data.push(`set -g ${prefix}_${group}_${id}_${field} ${values.map((v) => quote(String(v))).join(" ")}`);
+    },
+    argument(_arg, id, hasValues) {
+      if (hasValues) {
+        register(`condition arg ${id}`, `(${prefix}_values)`);
+      }
+    },
+    option(option, id) {
+      if (!option.hidden) {
+        for (const name of asArray(option.name)) {
+          if (printable(name)) {
+            register(`condition option ${id} ${quote(name)}`, `(${prefix}_form ${id} ${quote(name)})`);
           }
         }
       }
-    }
-    set("a", id, "lines", lines);
-    set("a", id, "incomplete", incomplete);
-    set("a", id, "callback", [callback ? 1 : 0]);
-    let template = "";
-    if (arg.template) {
-      template = arg.template === "folders" ? "folders" : "files";
-    }
-    set("a", id, "template", [template]);
-    if (callback || lines.length || arg.template) {
-      register(`condition arg ${id}`, `(${prefix}_values)`);
-    }
-    return id;
-  };
-  const optionId = (option: Option): number => {
-    const known = options.get(option);
-    if (known !== undefined) {
-      return known;
-    }
-    const id = options.size + 1;
-    options.set(option, id);
-    const key = optionKey(option);
-    if (!keys.has(key)) {
-      keys.set(key, keys.size + 1);
-    }
-    set("o", id, "key", [keys.get(key)!]);
-    set("o", id, "hidden", [option.hidden ? 1 : 0]);
-    set("o", id, "names", asArray(option.name));
-    set("o", id, "persistent", [option.isPersistent ? 1 : 0]);
-    set("o", id, "args", asArray(option.args).map(argId));
-    set("o", id, "min", [minArgs(option.args)]);
-    set("o", id, "max", [maxArgs(option.args) === Infinity ? -1 : maxArgs(option.args)]);
-    set("o", id, "separator", [typeof option.requiresSeparator === "string" ? option.requiresSeparator : ""]);
-    set("o", id, "anySeparator", [option.requiresSeparator === true ? 1 : 0]);
-    set("o", id, "repeat", [option.isRepeatable === true ? -1 : (option.isRepeatable ?? 0)]);
-    set("o", id, "excludes", option.exclusiveOn ?? []);
-    if (!option.hidden) {
-      let desc = description(option.description);
-      if (option.dependsOn) {
-        desc = desc
-          ? `${desc} (requires ${option.dependsOn.join(", ")})`
-          : `requires ${option.dependsOn.join(", ")}`;
-      }
-      if (option.isRequired) {
-        desc += `${desc ? " " : ""}[required]`;
-      }
-      set("o", id, "description", [desc]);
-      for (const name of asArray(option.name)) {
-        if (printable(name)) {
-          // Forms depend on the directives at the selected command, so even
-          // persistent options get their separator from the live Fish scope.
-          register(`condition option ${id} ${quote(name)}`, `(${prefix}_form ${id} ${quote(name)})`);
+    },
+    command(command, id) {
+      if (!command.hidden && command !== spec) {
+        for (const name of asArray(command.name)) {
+          if (printable(name)) {
+            register(`condition command ${id} ${quote(name)}`, quote(name), description(command.description));
+          }
         }
       }
-    }
-    return id;
-  };
-  const commandId = (command: Subcommand): number => {
-    const known = commands.get(command);
-    if (known !== undefined) {
-      return known;
-    }
-    const id = commands.size + 1;
-    commands.set(command, id);
-    set("c", id, "names", asArray(command.name));
-    set("c", id, "hidden", [command.hidden ? 1 : 0]);
-    set("c", id, "persistent", [command.isPersistent ? 1 : 0]);
-    set("c", id, "lazy", [command.loadSpec ? 1 : 0]);
-    set("c", id, "args", asArray(command.args).map(argId));
-    set("c", id, "options", (command.options ?? []).map(optionId));
-    set("c", id, "children", (command.subcommands ?? []).map(commandId));
-    for (const field of [
-      "flagsArePosixNoncompliant",
-      "optionsMustPrecedeArguments",
-      "subcommandsMatchUniquePrefix",
-    ] as const) {
-      const configured = command.parserDirectives?.[field];
-      set("c", id, field, configured === undefined ? [] : [configured ? 1 : 0]);
-    }
-    const separators = command.parserDirectives?.optionArgSeparators;
-    set("c", id, "hasSeparators", [separators === undefined ? 0 : 1]);
-    set("c", id, "separators", asArray(separators));
-    if (!command.hidden && command !== spec) {
-      for (const name of asArray(command.name)) {
-        if (printable(name)) {
-          register(`condition command ${id} ${quote(name)}`, quote(name), description(command.description));
-        }
-      }
-    }
-    return id;
-  };
-  commandId(spec);
+    },
+  });
   register("condition fallback", `(${prefix}_callback all)`);
   return [
     `# Native Fish completions for ${spec.name.replace(/[\r\n]/g, " ")}. Regenerate after upgrading the CLI.`,
@@ -711,6 +594,22 @@ function @P@_arglines
           if test "$fields[3]" = 1
             set -ga @P@_incomplete "$fields[1]"
           end
+        end
+      end
+    else if test (@P@_get a $@P@_arg parser) = 1
+      set -l word "$@P@_word"
+      if test -n "$@P@_prefix"
+        set word (string sub -s (math (string length -- "$@P@_prefix") + 1) -- "$word")
+      end
+      set -l inputs (@P@_get a $@P@_arg parserInputs)
+      set -l rows (@P@_get a $@P@_arg parserRows)
+      set -l index (contains -i -- "$word" $inputs)
+      if test (count $index) -gt 0
+        for name in (@P@_get p $rows[$index] names)
+          set -a lines "$@P@_prefix$name"
+        end
+        for name in (@P@_get p $rows[$index] incomplete)
+          set -ga @P@_incomplete "$@P@_prefix$name"
         end
       end
     else

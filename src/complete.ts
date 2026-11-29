@@ -5,7 +5,7 @@
  * relationship rules, and the values of the argument the word is for, from its
  * `suggestions`, `suggest`, `template` or parser.
  *
- * The other shells adapt {@link complete}; native Fish uses its argument
+ * The other shells adapt {@link complete}; native shells use its argument
  * resolution for application callbacks.
  *
  * @module
@@ -169,7 +169,7 @@ export async function complete(
 }
 
 /**
- * Argument values for the native Fish script. Fish supplies paths itself;
+ * Argument values for native shell scripts, which supply their own paths;
  * suggestions and parser completions still run in the application with the
  * same context as in-process completion. This is an internal shell protocol.
  */
@@ -177,9 +177,10 @@ export async function completeArgument(
   spec: Spec,
   before: readonly string[],
   word: string,
+  optionsNeedDash = true,
 ): Promise<Suggestion[]> {
   const next = await readNext(spec, before, word);
-  return once(await argumentCompletions(next, word, wanted(next, word, true).values, false));
+  return once(await argumentCompletions(next, word, wanted(next, word, optionsNeedDash).values, false));
 }
 
 /** Values of the selected argument, with names taken by subcommands removed. */

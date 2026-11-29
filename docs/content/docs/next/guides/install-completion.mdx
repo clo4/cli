@@ -33,6 +33,12 @@ eval "$(demo completion zsh)"
 
 The script defines a completion function and registers it for `demo` with `compdef`.
 
+`zsh` is a subcommand that imports the native generator on demand. The generated function completes commands, options and static argument values inside Zsh. Filesystem templates use Zsh's `_files`, and `_describe` handles descriptions, quoting, incomplete suffixes and your matcher styles. Ordinary CLI execution does not import the generator.
+
+Finite parser grammars also complete in the shell: literal and nested choices, finite sequences, optional parts, labels and maps, and Standard Schema enums. A choice can include a bare numeric or text branch, such as `choice("auto", int)`. Incremental completions are preserved: a sequence can offer its next literal with no trailing space, then complete the following choice on the next Tab. Bare numeric and text parsers offer no candidates and need no callback.
+
+The generator limits finite expansions to 512 values and 8,192 input prefixes, with additional depth and data-size limits. Larger grammars, sequences containing unrestricted numbers or text, and unbounded repetition use application callbacks. Argument `suggest` functions also use callbacks with the same [`SuggestInit`](../reference/completion.mdx#suggestinit) context as in-process completion. A command's `loadSpec` stays unloaded during generation, and completion inside it delegates to the executable. Command actions never run during completion.
+
 If your configuration does not already initialize [Zsh completion](https://zsh.sourceforge.io/Doc/Release/Completion-System.html#Initialization), add this before that line:
 
 ```zsh
@@ -65,7 +71,7 @@ Fish's [`source`](https://fishshell.com/docs/current/cmds/source.html) command r
 
 `fish` is a subcommand that loads the native completion generator on demand. The generator is a separate module, so ordinary CLI execution does not import it. The generated script registers Fish completion rules for commands, options and static argument suggestions. Fish also completes filesystem templates itself.
 
-Static completion runs entirely in Fish. Argument `suggest` callbacks and parser-derived values call back into the executable with the same [`SuggestInit`](../reference/completion.mdx#suggestinit) context as in-process completion. A command with `loadSpec` stays unloaded while the script is generated; completion inside it calls the executable to resolve that command's current spec. Command actions never run during completion.
+Static completion, including the finite parser grammars described in the Zsh section, runs entirely in Fish. Argument `suggest` callbacks and more complex parser-derived values call back into the executable with the same [`SuggestInit`](../reference/completion.mdx#suggestinit) context as in-process completion. A command with `loadSpec` stays unloaded while the script is generated; completion inside it calls the executable to resolve that command's current spec. Command actions never run during completion.
 
 You can inspect the results from an isolated Fish shell:
 

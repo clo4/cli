@@ -17,7 +17,12 @@ const files = () => readdirSync(dir).filter((file) => file.endsWith(".js"));
 
 beforeAll(async () => {
   for (const entry of (Array.isArray(config) ? config : [config]).filter((entry) =>
-    [entry.entry].flat().some((name) => name === "src/index.ts" || name === "src/completion-fish.ts"),
+    [entry.entry]
+      .flat()
+      .some(
+        (name) =>
+          name === "src/index.ts" || name === "src/completion-fish.ts" || name === "src/completion-zsh.ts",
+      ),
   )) {
     await build({ ...entry, config: false, outDir: dir, dts: false, sourcemap: false, logLevel: "silent" });
   }
@@ -26,14 +31,15 @@ beforeAll(async () => {
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-test("the native Fish generator is separate and the main bundle has no static imports", () => {
-  expect(files().sort()).toEqual(["completion-fish.js", "index.js"]);
+test("the native shell generators are separate and the main bundle has no static imports", () => {
+  expect(files().sort()).toEqual(["completion-fish.js", "completion-zsh.js", "index.js"]);
   expect(readFileSync(join(dir, "index.js"), "utf8")).not.toContain("Native Fish completions");
+  expect(readFileSync(join(dir, "index.js"), "utf8")).not.toContain("Native Zsh completions");
   expect(readFileSync(join(dir, "index.js"), "utf8")).not.toMatch(/^import[^(]/m);
 });
 
-test("ordinary execution succeeds when the native Fish module is unavailable", () => {
-  const module = join(dir, "completion-fish.js");
+test.each(["fish", "zsh"])("ordinary execution succeeds without the native %s module", (shell) => {
+  const module = join(dir, `completion-${shell}.js`);
   renameSync(module, `${module}.held`);
   try {
     const code = `import {run,completion} from ${JSON.stringify(pathToFileURL(join(dir, "index.js")).href)};
@@ -68,7 +74,7 @@ CLI.run(CLI.spec({ name: "x", options: [CLI.help], subcommands: [CLI.helpCommand
   expect(code).not.toContain("nushell");
 });
 
-test("a consumer's bundled CLI keeps Fish generation lazy without shared runtime imports", async () => {
+test("a consumer's bundled CLI keeps native generation lazy without shared runtime imports", async () => {
   const entry = join(dir, "with-completion.js");
   writeFileSync(
     entry,
@@ -80,10 +86,14 @@ test("a consumer's bundled CLI keeps Fish generation lazy without shared runtime
   expect(main?.type).toBe("chunk");
   if (main?.type === "chunk") {
     expect(main.imports).toEqual([]);
-    expect(main.dynamicImports).toHaveLength(1);
+    expect(main.dynamicImports).toHaveLength(2);
+    expect(main.code).not.toContain("Native Zsh completions");
     expect(main.code).not.toContain("Native Fish completions");
   }
   expect(
     output.some((chunk) => chunk.type === "chunk" && chunk.code.includes("Native Fish completions")),
+  ).toBe(true);
+  expect(
+    output.some((chunk) => chunk.type === "chunk" && chunk.code.includes("Native Zsh completions")),
   ).toBe(true);
 });
