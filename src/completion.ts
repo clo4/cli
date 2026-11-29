@@ -1,14 +1,13 @@
 /**
  * The `completion` command: a script for each shell, and the hidden command
- * those scripts run on every Tab. Each shell is an adapter of
- * {@link complete}. Like any spec, it's written with the public functions
- * alone, `choice`, `complete` and `print`.
+ * those scripts use for application values. Fish generates native rules in
+ * a separate module; the other shells adapt {@link complete}.
  *
  * @module
  */
 
 import type { Spec, Subcommand, Suggestion } from "./types.js";
-import { complete } from "./complete.js";
+import { complete, completeArgument } from "./complete.js";
 import { choice } from "./schemas.js";
 import { print } from "./util.js";
 
@@ -345,7 +344,12 @@ const shellSchema = /* @__PURE__ */ choice(...shellNames);
  * A value with a tab or line break doesn't fit on a line, so it's left out.
  * A description's tabs and line breaks become spaces.
  */
-export function formatCandidates(suggestions: readonly Suggestion[], shell: Shell, word: string): string[] {
+export function formatCandidates(
+  suggestions: readonly Suggestion[],
+  shell: Shell,
+  word: string,
+  nativeArgument = false,
+): string[] {
   const candidates: Candidate[] = [];
   for (const { name, description, incomplete } of suggestions) {
     const shown = description?.replace(/\s*[\t\n\r]\s*/g, " ").trim() ?? "";
@@ -354,6 +358,13 @@ export function formatCandidates(suggestions: readonly Suggestion[], shell: Shel
         candidates.push({ value, description: shown, incomplete });
       }
     }
+  }
+  // Native Fish combines these records with shell paths and static rules
+  // before deciding whether a single incomplete value needs a second match.
+  if (nativeArgument) {
+    return candidates.map(
+      ({ value, description, incomplete }) => `${value}\t${description}\t${incomplete ? 1 : 0}`,
+    );
   }
   return shells[shell].lines(candidates, word);
 }
@@ -387,6 +398,11 @@ const completeCommand: Subcommand = {
       description: "Only suggest options after a leading dash",
     },
     {
+      name: "--values-only",
+      description: "Resolve argument suggestions without filesystem templates",
+      hidden: true,
+    },
+    {
       name: "--empty-word",
       description: "The word being completed is empty, so every word is before it",
     },
@@ -398,10 +414,17 @@ const completeCommand: Subcommand = {
     const emptyWord = options.has("--empty-word");
     const word = emptyWord || args.length === 0 ? "" : args[args.length - 1];
     const before = emptyWord ? args : args.slice(0, -1);
-    const completions = await complete(path[0], before, word, {
-      optionsNeedDash: options.has("--gate-options"),
-    });
-    const lines = formatCandidates(completions, options.get("--shell") as Shell, word);
+    const completions = options.has("--values-only")
+      ? await completeArgument(path[0], before, word)
+      : await complete(path[0], before, word, {
+          optionsNeedDash: options.has("--gate-options"),
+        });
+    const lines = formatCandidates(
+      completions,
+      options.get("--shell") as Shell,
+      word,
+      options.has("--values-only"),
+    );
     if (lines.length > 0) {
       print(lines.join("\n"));
     }
@@ -415,7 +438,9 @@ const completeCommand: Subcommand = {
  * Generate and load the script at shell startup. The script and its internal
  * completion protocol can change between releases.
  *
- * Each completion request starts a new CLI process. Scripts set
+ * Fish completes static specs in the shell and starts the CLI for suggesters,
+ * parser completions and unloaded commands. Other shells start the CLI on
+ * each completion request. Scripts set
  * `SHELL_COMPLETION_GENERATOR` to the shell name. Completion calls argument
  * suggesters without running the selected command's action.
  */
@@ -428,7 +453,14 @@ export const completion: Subcommand = {
     description: "Shell to print the script for",
     parse: shellSchema,
   },
-  subcommands: [completeCommand],
+  subcommands: [
+    completeCommand,
+    {
+      name: "fish",
+      description: "Print native Fish completions",
+      loadSpec: () => import("./completion-fish.js").then((module) => module.fishCommand),
+    },
+  ],
   action({ path, args }) {
     const shell = args[0] as Shell | undefined;
     print(shell ? script(path[0], shell) : `Supported shells: ${shellNames.join(", ")}`);

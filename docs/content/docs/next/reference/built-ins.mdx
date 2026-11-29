@@ -46,7 +46,7 @@ A `completion` subcommand that prints the completion script for a shell: `demo c
 
 Generate the script at shell startup, so it stays matched to the installed CLI: the script and the protocol it uses can change between releases. [Install shell completion](../guides/install-completion.mdx) has the line for each shell.
 
-Each Tab starts the CLI with `SHELL_COMPLETION_GENERATOR` set to the shell's name, and runs argument [suggesters](./completion.mdx#suggester) without running the selected command's action.
+Fish uses native completion rules for static spec structure and filesystem templates. Its generator is imported only when the `fish` subcommand is selected. Suggesters, parser-derived completions and unloaded commands call back into the CLI. The other shells start the CLI on each Tab. Callbacks set `SHELL_COMPLETION_GENERATOR` to the shell's name and run argument [suggesters](./completion.mdx#suggester) without running the selected command's action.
 
 ## `Shell` [#shell]
 

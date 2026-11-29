@@ -1,4 +1,5 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -15,18 +16,34 @@ const dir = mkdtempSync(join(tmpdir(), "clo4-cli-dist-"));
 const files = () => readdirSync(dir).filter((file) => file.endsWith(".js"));
 
 beforeAll(async () => {
-  const index = (Array.isArray(config) ? config : [config]).find((entry) =>
-    [entry.entry].flat().includes("src/index.ts"),
-  );
-  await build({ ...index, config: false, outDir: dir, dts: false, sourcemap: false, logLevel: "silent" });
+  for (const entry of (Array.isArray(config) ? config : [config]).filter((entry) =>
+    [entry.entry].flat().some((name) => name === "src/index.ts" || name === "src/completion-fish.ts"),
+  )) {
+    await build({ ...entry, config: false, outDir: dir, dts: false, sourcemap: false, logLevel: "silent" });
+  }
   writeFileSync(join(dir, "package.json"), '{ "type": "module" }');
 }, 30_000);
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-test("a run loads one file", () => {
-  expect(files()).toEqual(["index.js"]);
+test("the native Fish generator is separate and the main bundle has no static imports", () => {
+  expect(files().sort()).toEqual(["completion-fish.js", "index.js"]);
+  expect(readFileSync(join(dir, "index.js"), "utf8")).not.toContain("Native Fish completions");
   expect(readFileSync(join(dir, "index.js"), "utf8")).not.toMatch(/^import[^(]/m);
+});
+
+test("ordinary execution succeeds when the native Fish module is unavailable", () => {
+  const module = join(dir, "completion-fish.js");
+  renameSync(module, `${module}.held`);
+  try {
+    const code = `import {run,completion} from ${JSON.stringify(pathToFileURL(join(dir, "index.js")).href)};
+await run({name:'demo',subcommands:[completion],action(){console.log('ordinary run')}});`;
+    expect(execFileSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8" })).toBe(
+      "ordinary run\n",
+    );
+  } finally {
+    renameSync(`${module}.held`, module);
+  }
 });
 
 test("index.js exports the public names and nothing else", async () => {
@@ -49,4 +66,24 @@ CLI.run(CLI.spec({ name: "x", options: [CLI.help], subcommands: [CLI.helpCommand
   // The vendor of a built-in parser, and the shells completion writes scripts for.
   expect(code).not.toContain("@clo4/cli");
   expect(code).not.toContain("nushell");
+});
+
+test("a consumer's bundled CLI keeps Fish generation lazy without shared runtime imports", async () => {
+  const entry = join(dir, "with-completion.js");
+  writeFileSync(
+    entry,
+    `import {run, completion} from './index.js'; run({name:'demo',subcommands:[completion]});`,
+  );
+  const result = await rolldown({ input: entry, platform: "node", logLevel: "silent" });
+  const { output } = await result.generate({ format: "esm" });
+  const main = output.find((chunk) => chunk.type === "chunk" && chunk.isEntry);
+  expect(main?.type).toBe("chunk");
+  if (main?.type === "chunk") {
+    expect(main.imports).toEqual([]);
+    expect(main.dynamicImports).toHaveLength(1);
+    expect(main.code).not.toContain("Native Fish completions");
+  }
+  expect(
+    output.some((chunk) => chunk.type === "chunk" && chunk.code.includes("Native Fish completions")),
+  ).toBe(true);
 });

@@ -3,7 +3,7 @@ title: Completion
 description: What the word being typed can become, and how an argument offers values.
 ---
 
-Completion reads the line the way the parser does, so it offers only what the parser would accept there. Each shell's script is an adapter of [`complete`](#complete). [Suggest values from application data](../guides/suggest-values.mdx) is the guide.
+Completion reads the line the way the parser does, so it offers only what the parser would accept there. Fish registers native rules for static completion and calls the application for suggesters, parser-derived values and unloaded commands. The other shells adapt [`complete`](#complete). [Suggest values from application data](../guides/suggest-values.mdx) is the guide.
 
 ## `complete(spec, before, word, options?)` [#complete]
 
@@ -18,7 +18,7 @@ function complete(
 
 What `word` can become after `before`: subcommands, options, and the values of the argument the word is for, as [suggestions](#suggestion). `before` is the words after the program's name. An option's names and a subcommand's aliases are one suggestion, so a prompt can show `-t, --times` together. Each name is offered once, and each description is its first line, with `(requires …)` or `[required]` after it when an option needs them.
 
-It's what the [`completion`](./built-ins.mdx#completion) scripts ask on each Tab, and the way to complete a command line anywhere else, like in a prompt.
+The [`completion`](./built-ins.mdx#completion) scripts use the same argument resolution for application callbacks. It is also the way to complete a CLI command line elsewhere, such as in a prompt.
 
 The caller matches the suggestions against `word`, because each shell matches its own way: fish fuzzily, zsh by the user's `matcher-list`, and PowerShell and Nushell in any case. `complete` doesn't match subcommands, options or an argument's `suggestions` against it, and a suggester decides for itself. Only what's worked out from `word` depends on it, like the files a `template` lists, or how a parser's pattern goes on.
 

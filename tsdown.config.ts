@@ -12,11 +12,10 @@ import type { UserConfig } from "tsdown";
 //   * One entry per build means each output is fully self-contained (no shared
 //     chunk to load), which roughly halves index's import→finish time.
 //
-// The completion command is part of index.js. Loading it with `import()` from
-// a chunk of its own saved a run that doesn't complete about 70 µs, but cost
-// every Tab about 330 µs to load the second file. A CLI bundled with that
-// chunk was slower on every run, because its bundler moved the library into a
-// shared chunk that both the entry and the completion chunk import.
+// The native Fish generator is loaded only by `completion fish`. Keep that
+// import external in the index build and build it separately as a self-contained
+// module, so an ordinary run still loads just index.js without shared chunks.
+// Other shells keep their small in-process adapters.
 //
 // The package has no runtime dependencies, and the source has no static
 // imports of node builtins (the `process` and `node:fs` uses are guarded), so each
@@ -44,7 +43,9 @@ export default defineConfig([
     entry: ["src/index.ts"],
     clean: true,
     minify: true,
+    deps: { neverBundle: ["./completion-fish.js"] },
   },
+  { ...shared, entry: ["src/completion-fish.ts"], clean: false },
   { ...shared, entry: ["src/testing.ts"], clean: false },
   { ...shared, entry: ["src/analyze.ts"], clean: false },
 ]);

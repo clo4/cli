@@ -5,7 +5,8 @@
  * relationship rules, and the values of the argument the word is for, from its
  * `suggestions`, `suggest`, `template` or parser.
  *
- * The shells' completion scripts are adapters of {@link complete}.
+ * The other shells adapt {@link complete}; native Fish uses its argument
+ * resolution for application callbacks.
  *
  * @module
  */
@@ -74,7 +75,7 @@ function paths(word: string, template: Template): Suggestion[] {
  * suggester gives, in order, then the paths its template matches. An argument
  * that says nothing about completion offers what its parser accepts.
  */
-async function argValues(arg: Arg, init: SuggestInit): Promise<Suggestion[]> {
+async function argValues(arg: Arg, init: SuggestInit, includePaths = true): Promise<Suggestion[]> {
   const found: Suggestion[] = [];
   for (const suggestion of arg.suggestions ?? []) {
     found.push(offered(suggestion));
@@ -90,7 +91,7 @@ async function argValues(arg: Arg, init: SuggestInit): Promise<Suggestion[]> {
       }
     }
   }
-  if (arg.template) {
+  if (includePaths && arg.template) {
     found.push(...paths(init.word, arg.template));
   }
   if (arg.suggestions === undefined && suggest === undefined && arg.template === undefined) {
@@ -148,41 +149,10 @@ export async function complete(
   const next = await readNext(spec, before, word);
   const found: Suggestion[] = [];
 
-  if (next.attached) {
-    // The word is an option with a value attached, like `--mode=fa`.
-    const { prefix, arg, value } = next.attached;
-    for (const suggestion of await argValues(arg, { ...next.line, word: value })) {
-      const { name } = suggestion;
-      found.push({
-        ...suggestion,
-        name: typeof name === "string" ? prefix + name : singleOrArray(name.map((n) => prefix + n))!,
-      });
-    }
-  } else if (next.value?.required) {
-    // The open option needs the word as its value.
-    if (next.value.arg) {
-      found.push(...(await argValues(next.value.arg, { ...next.line, word })));
-    }
-  } else {
-    const want = wanted(next, word, options?.optionsNeedDash ?? false);
-    // While an option can take another value, a word that isn't an option or
-    // subcommand is its value instead of an argument.
-    const arg = next.value ? next.value.arg : next.arg;
-    if (want.values && arg) {
-      // The parser reads a subcommand's name as the subcommand, so it can't be a value.
-      const taken = new Set<string>();
-      for (const { names } of next.subcommands()) {
-        for (const name of names) {
-          taken.add(name);
-        }
-      }
-      for (const suggestion of await argValues(arg, { ...next.line, word })) {
-        const name = keepNames(suggestion.name, (n) => !taken.has(n));
-        if (name !== undefined) {
-          found.push({ ...suggestion, name });
-        }
-      }
-    }
+  const needsValue = next.attached !== null || next.value?.required === true;
+  const want = needsValue ? null : wanted(next, word, options?.optionsNeedDash ?? false);
+  found.push(...(await argumentCompletions(next, word, want?.values ?? true)));
+  if (want) {
     for (const { command, names } of next.subcommands()) {
       if (!command.hidden) {
         const name = singleOrArray(names.filter(want.subcommand));
@@ -196,6 +166,55 @@ export async function complete(
     }
   }
   return once(found);
+}
+
+/**
+ * Argument values for the native Fish script. Fish supplies paths itself;
+ * suggestions and parser completions still run in the application with the
+ * same context as in-process completion. This is an internal shell protocol.
+ */
+export async function completeArgument(
+  spec: Spec,
+  before: readonly string[],
+  word: string,
+): Promise<Suggestion[]> {
+  const next = await readNext(spec, before, word);
+  return once(await argumentCompletions(next, word, wanted(next, word, true).values, false));
+}
+
+/** Values of the selected argument, with names taken by subcommands removed. */
+async function argumentCompletions(
+  next: NextToken,
+  word: string,
+  values: boolean,
+  includePaths = true,
+): Promise<Suggestion[]> {
+  if (next.attached) {
+    const { prefix, arg, value } = next.attached;
+    return (await argValues(arg, { ...next.line, word: value }, includePaths)).map((suggestion) => ({
+      ...suggestion,
+      name:
+        typeof suggestion.name === "string"
+          ? prefix + suggestion.name
+          : singleOrArray(suggestion.name.map((name) => prefix + name))!,
+    }));
+  }
+  if (next.value?.required) {
+    return next.value.arg ? argValues(next.value.arg, { ...next.line, word }, includePaths) : [];
+  }
+  const arg = next.value ? next.value.arg : next.arg;
+  if (!values || !arg) {
+    return [];
+  }
+  const taken = new Set(next.subcommands().flatMap(({ names }) => names));
+  const found: Suggestion[] = [];
+  for (const suggestion of await argValues(arg, { ...next.line, word }, includePaths)) {
+    const name = keepNames(suggestion.name, (name) => !taken.has(name));
+    if (name !== undefined) {
+      found.push({ ...suggestion, name });
+    }
+  }
+  return found;
 }
 
 /** The options the word can be, required ones first. */

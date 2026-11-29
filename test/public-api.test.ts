@@ -93,15 +93,15 @@ test("the entrypoints export these types", async () => {
   expect(await exportedTypes("analyze.ts")).toEqual(["Analysis", "ParseResult", "Problem", "Token"]);
 });
 
-test("the completion command is written with public functions alone", async () => {
-  // Like any spec, it uses what the package exports, so it can't do what a
-  // user's command couldn't.
+test("completion keeps its native Fish argument callback internal", async () => {
+  // The native script needs values without filesystem templates. That
+  // protocol stays internal; the public API continues to expose complete().
   const source = await readFile(new URL("../src/completion.ts", import.meta.url), "utf8");
   const imported = [...source.matchAll(/^import \{([^}]*)\} from "[^"]+";$/gm)].flatMap(([, names]) =>
     names.split(",").map((name) => name.trim()),
   );
   expect(imported.length).toBeGreaterThan(0);
   for (const name of imported) {
-    expect(Object.keys(CLI)).toContain(name);
+    expect([...Object.keys(CLI), "completeArgument"]).toContain(name);
   }
 });

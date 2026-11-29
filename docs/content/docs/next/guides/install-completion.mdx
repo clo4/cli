@@ -63,6 +63,18 @@ demo completion fish | source
 
 Fish's [`source`](https://fishshell.com/docs/current/cmds/source.html) command reads the script from the pipeline and loads it into the current shell.
 
+`fish` is a subcommand that loads the native completion generator on demand. The generator is a separate module, so ordinary CLI execution does not import it. The generated script registers Fish completion rules for commands, options and static argument suggestions. Fish also completes filesystem templates itself.
+
+Static completion runs entirely in Fish. Argument `suggest` callbacks and parser-derived values call back into the executable with the same [`SuggestInit`](../reference/completion.mdx#suggestinit) context as in-process completion. A command with `loadSpec` stays unloaded while the script is generated; completion inside it calls the executable to resolve that command's current spec. Command actions never run during completion.
+
+You can inspect the results from an isolated Fish shell:
+
+```sh
+fish --no-config -c 'demo completion fish | source; complete -C "demo "'
+```
+
+The native rules track aliases, persistent options and subcommands, name shadowing, option relationships and repeat limits, optional and variadic arguments, attached values, and inherited parser directives. Fish controls matching, quoting, path expansion and display order. As with the other completion scripts, candidate names containing tabs or line breaks cannot be represented in the completion protocol.
+
 ## PowerShell
 
 Add this line to [your profile](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_profiles):
