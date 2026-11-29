@@ -29,8 +29,8 @@ const scriptMarkers = {
   bash: "Native Bash completions",
   fish: "Native Fish completions",
   zsh: "Native Zsh completions",
-  powershell: "Register-ArgumentCompleter -Native",
-  nushell: "completions.external.completer",
+  powershell: "Native PowerShell completions",
+  nushell: "Native Nushell completions",
 };
 
 function withoutModules(modules: readonly string[], action: () => void): void {

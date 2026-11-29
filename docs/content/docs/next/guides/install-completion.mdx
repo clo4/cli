@@ -82,7 +82,7 @@ Add this line to [your profile](https://learn.microsoft.com/en-us/powershell/mod
 demo completion powershell | Out-String | Invoke-Expression
 ```
 
-The PowerShell implementation loads on demand and uses in-process completion on each Tab. The pipeline combines the generated lines into a script and evaluates it in the current shell. Keep this command in the profile rather than appending its output to the profile.
+The native PowerShell generator loads on demand. Static spec structure and finite parser grammars complete in PowerShell without starting the executable. Filesystem templates use PowerShell’s own filename completer, including directory filtering and wildcard matching. Dynamic values, complex parsers and unloaded commands call the executable with the usual completion context. The pipeline combines the generated lines into a script and evaluates it in the current shell. Keep this command in the profile rather than appending its output to the profile.
 
 ## Nushell
 
@@ -96,7 +96,7 @@ mkdir $completion_dir
 demo completion nushell | save --force ($completion_dir | path join demo.nu)
 ```
 
-The Nushell implementation loads on demand and uses in-process completion on each Tab. Nushell loads user autoload files after `config.nu`, so it loads the newly generated file during the same startup. The startup file is a cache of the installed executable’s current output. See [Nushell startup configuration](https://www.nushell.sh/book/configuration.html#configuration-overview) for the file order.
+The native Nushell generator loads on demand and requires Nushell 0.116 or later. Static spec structure and finite parser grammars complete in Nushell without starting the executable. Filesystem templates use Nushell’s built-in path and directory completion. Suggestions respect its configured matcher and incomplete values continue without a space. Existing external completer closures still handle other commands. Dynamic values, complex parsers and unloaded commands call the executable with the usual completion context. Nushell loads user autoload files after `config.nu`, so it loads the newly generated file during the same startup. The startup file is a cache of the installed executable’s current output. See [Nushell startup configuration](https://www.nushell.sh/book/configuration.html#configuration-overview) for the file order.
 
 ## Troubleshooting
 

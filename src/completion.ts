@@ -17,7 +17,7 @@ export type Shell = (typeof shellNames)[number];
 const shellSchema = /* @__PURE__ */ choice(...shellNames);
 
 /**
- * Hidden machine-facing subcommand the completion scripts call on every Tab.
+ * Hidden machine-facing subcommand for completion that needs the runtime.
  * The words after `--` are the command line; the last is the word being
  * completed. Prints the wire format selected by `--shell`.
  */
@@ -68,10 +68,9 @@ const completeCommand: Subcommand = {
  * Generate and load the script at shell startup. The script and its internal
  * completion protocol can change between releases.
  *
- * Bash, Fish and Zsh complete static specs and finite parser grammars in the shell.
+ * All supported shells complete static specs and finite parser grammars natively.
  * They start the CLI for suggesters, complex parsers and unloaded commands.
- * Other shells start the CLI on each completion request. Scripts set
- * `SHELL_COMPLETION_GENERATOR` to the shell name. Completion calls argument
+ * Scripts set `SHELL_COMPLETION_GENERATOR` to the shell name. Completion calls argument
  * suggesters without running the selected command's action.
  */
 export const completion: Subcommand = {
@@ -102,12 +101,12 @@ export const completion: Subcommand = {
     },
     {
       name: "powershell",
-      description: "Print PowerShell completions",
+      description: "Print native PowerShell completions",
       loadSpec: () => import("./completion/powershell.js").then((module) => module.powershellCommand),
     },
     {
       name: "nushell",
-      description: "Print Nushell completions",
+      description: "Print native Nushell completions",
       loadSpec: () => import("./completion/nushell.js").then((module) => module.nushellCommand),
     },
   ],
