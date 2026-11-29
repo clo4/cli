@@ -5,52 +5,111 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { rolldown } from "rolldown";
-import { build } from "tsdown";
 import { afterAll, beforeAll, expect, test } from "vitest";
 
-import config from "../tsdown.config.js";
+import { buildCompletion, completionModules } from "./build-completion.js";
 import * as CLI from "../src/index.js";
 
 // The index bundle as it's published: built with the package's own config.
-const dir = mkdtempSync(join(tmpdir(), "clo4-cli-dist-"));
-const files = () => readdirSync(dir).filter((file) => file.endsWith(".js"));
+const dir = mkdtempSync(join(tmpdir(), "cli-dist-"));
+const files = () =>
+  readdirSync(dir, { recursive: true })
+    .map(String)
+    .filter((file) => file.endsWith(".js"))
+    .map((file) => file.replaceAll("\\", "/"));
 
 beforeAll(async () => {
-  for (const entry of (Array.isArray(config) ? config : [config]).filter((entry) =>
-    [entry.entry].flat().some((name) => /^src\/(index|completion-(bash|fish|zsh))\.ts$/.test(String(name))),
-  )) {
-    await build({ ...entry, config: false, outDir: dir, dts: false, sourcemap: false, logLevel: "silent" });
-  }
+  await buildCompletion(dir);
   writeFileSync(join(dir, "package.json"), '{ "type": "module" }');
 }, 30_000);
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-test("the native shell generators are separate and the main bundle has no static imports", () => {
-  expect(files().sort()).toEqual([
-    "completion-bash.js",
-    "completion-fish.js",
-    "completion-zsh.js",
-    "index.js",
-  ]);
-  expect(readFileSync(join(dir, "index.js"), "utf8")).not.toContain("Native Bash completions");
-  expect(readFileSync(join(dir, "index.js"), "utf8")).not.toContain("Native Fish completions");
-  expect(readFileSync(join(dir, "index.js"), "utf8")).not.toContain("Native Zsh completions");
-  expect(readFileSync(join(dir, "index.js"), "utf8")).not.toMatch(/^import[^(]/m);
+const scriptMarkers = {
+  bash: "Native Bash completions",
+  fish: "Native Fish completions",
+  zsh: "Native Zsh completions",
+  powershell: "Register-ArgumentCompleter -Native",
+  nushell: "completions.external.completer",
+};
+
+function withoutModules(modules: readonly string[], action: () => void): void {
+  for (const name of modules) {
+    const path = join(dir, "completion", `${name}.js`);
+    renameSync(path, `${path}.held`);
+  }
+  try {
+    action();
+  } finally {
+    for (const name of modules) {
+      const path = join(dir, "completion", `${name}.js`);
+      renameSync(`${path}.held`, path);
+    }
+  }
+}
+
+function runCLI(argv: readonly string[], before = ""): string {
+  const code = `import {run,completion,complete} from ${JSON.stringify(pathToFileURL(join(dir, "index.js")).href)};
+${before}
+await run({name:'demo',subcommands:[completion],args:{isOptional:true,suggestions:['value']},action(){console.log('ordinary run')}},{argv:${JSON.stringify(argv)}});`;
+  return execFileSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8" });
+}
+
+test("all completion implementations are separate self-contained modules", () => {
+  expect(files().sort()).toEqual(
+    [...completionModules.map((name) => `completion/${name}.js`), "index.js"].sort(),
+  );
+  for (const file of files()) {
+    const code = readFileSync(join(dir, file), "utf8");
+    expect(code).not.toMatch(/^import[^(]/m);
+    if (file === "index.js" || file === "completion/runtime.js") {
+      for (const marker of Object.values(scriptMarkers)) {
+        expect(code).not.toContain(marker);
+      }
+    }
+  }
 });
 
-test.each(["bash", "fish", "zsh"])("ordinary execution succeeds without the native %s module", (shell) => {
-  const module = join(dir, `completion-${shell}.js`);
-  renameSync(module, `${module}.held`);
-  try {
-    const code = `import {run,completion} from ${JSON.stringify(pathToFileURL(join(dir, "index.js")).href)};
-await run({name:'demo',subcommands:[completion],action(){console.log('ordinary run')}});`;
-    expect(execFileSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8" })).toBe(
-      "ordinary run\n",
+test("the eager command can be inspected, listed and used without any implementation modules", () => {
+  withoutModules(completionModules, () => {
+    expect(runCLI([])).toBe("ordinary run\n");
+    expect(
+      runCLI(
+        ["completion"],
+        `
+if(completion.loadSpec)throw Error('parent must be eager');
+const shells=completion.subcommands.filter(command=>!command.hidden);
+if(shells.length!==5||shells.some(command=>typeof command.loadSpec!=='function'))throw Error('missing lazy shell descriptors');
+console.log(shells.map(command=>command.name).sort().join(','));
+if((await complete({name:'x',args:{suggestions:['value']}},[],'')).length!==1)throw Error('public complete API failed');
+`,
+      ),
+    ).toBe("bash,fish,nushell,powershell,zsh\nSupported shells: bash, zsh, fish, powershell, nushell\n");
+  });
+});
+
+test.each(Object.entries(scriptMarkers))(
+  "%s generation needs only the selected shell module",
+  (shell, marker) => {
+    withoutModules(
+      completionModules.filter((name) => name !== shell),
+      () => {
+        expect(runCLI(["completion", shell])).toContain(marker);
+      },
     );
-  } finally {
-    renameSync(`${module}.held`, module);
-  }
+  },
+);
+
+test("runtime completion works without importing any shell generator", () => {
+  withoutModules(
+    completionModules.filter((name) => name !== "runtime"),
+    () => {
+      expect(runCLI(["completion", "complete", "--shell", "fish", "--", "--", "v"])).toBe("value\n");
+      expect(runCLI(["completion", "complete", "--shell", "bash", "--raw", "--", "--", "v"])).toBe(
+        "value\t\t0\n",
+      );
+    },
+  );
 });
 
 test("index.js exports the public names and nothing else", async () => {
@@ -75,7 +134,7 @@ CLI.run(CLI.spec({ name: "x", options: [CLI.help], subcommands: [CLI.helpCommand
   expect(code).not.toContain("nushell");
 });
 
-test("a consumer's bundled CLI keeps native generation lazy without shared runtime imports", async () => {
+test("a consumer's bundled CLI keeps all completion implementations lazy without shared runtime imports", async () => {
   const entry = join(dir, "with-completion.js");
   writeFileSync(
     entry,
@@ -87,18 +146,12 @@ test("a consumer's bundled CLI keeps native generation lazy without shared runti
   expect(main?.type).toBe("chunk");
   if (main?.type === "chunk") {
     expect(main.imports).toEqual([]);
-    expect(main.dynamicImports).toHaveLength(3);
-    expect(main.code).not.toContain("Native Bash completions");
-    expect(main.code).not.toContain("Native Zsh completions");
-    expect(main.code).not.toContain("Native Fish completions");
+    expect(main.dynamicImports).toHaveLength(6);
+    for (const marker of Object.values(scriptMarkers)) {
+      expect(main.code).not.toContain(marker);
+    }
   }
-  expect(
-    output.some((chunk) => chunk.type === "chunk" && chunk.code.includes("Native Bash completions")),
-  ).toBe(true);
-  expect(
-    output.some((chunk) => chunk.type === "chunk" && chunk.code.includes("Native Fish completions")),
-  ).toBe(true);
-  expect(
-    output.some((chunk) => chunk.type === "chunk" && chunk.code.includes("Native Zsh completions")),
-  ).toBe(true);
+  for (const marker of Object.values(scriptMarkers)) {
+    expect(output.some((chunk) => chunk.type === "chunk" && chunk.code.includes(marker))).toBe(true);
+  }
 });

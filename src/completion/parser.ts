@@ -1,8 +1,8 @@
 /** Compile bounded parser completions into a finite lookup table for shells. */
-import type { Arg, Suggestion } from "./types.js";
-import { describeParser, parserCompletions } from "./description.js";
-import { bare, isParser } from "./schemas.js";
-import type { Part } from "./schemas.js";
+import type { Arg, Suggestion } from "../types.js";
+import { describeParser, parserCompletions } from "../description.js";
+import { bare, isParser } from "../schemas.js";
+import type { Part } from "../schemas.js";
 
 interface ParserTable {
   /** Standard JSON Schema enums don't depend on the partly typed word. */

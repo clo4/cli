@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { choice, number } from "../src/schemas.js";
 import { int, uint, seq, optional, many, sepBy, text } from "../src/combinators.js";
-import { staticParser } from "../src/completion-parser.js";
+import { staticParser } from "../src/completion/parser.js";
 import { parserCompletions } from "../src/description.js";
 import type { Arg } from "../src/types.js";
 import { random } from "./fuzz/generate.js";

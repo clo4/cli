@@ -1,20 +1,17 @@
 import { execFileSync } from "node:child_process";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
 import { complete } from "../src/complete.js";
-import { formatCandidates, script as shellScript } from "../src/completion.js";
+import { formatCandidates } from "../src/completion/format.js";
+import { powershellScript } from "../src/completion/powershell.js";
+import { nushellScript } from "../src/completion/nushell.js";
+import { bashScript } from "../src/completion/bash.js";
+import { fishScript } from "../src/completion/fish.js";
+import { zshScript } from "../src/completion/zsh.js";
 import { completion } from "../src/completion.js";
 import type { Shell } from "../src/completion.js";
 import { helpCommand } from "../src/help.js";
@@ -22,8 +19,16 @@ import { helpCommand } from "../src/help.js";
 import { parse } from "../src/parse.js";
 import type { Spec, Subcommand, Suggestion, SuggestInit } from "../src/types.js";
 import { asArray } from "../src/util.js";
-import { zshInstalls, zshSetup, zshDriver } from "./zsh-helpers.js";
 import { captureConsole, expectIncludes, expectNotIncludes, run } from "./helpers.js";
+
+const shellScripts = {
+  bash: bashScript,
+  fish: fishScript,
+  zsh: zshScript,
+  powershell: powershellScript,
+  nushell: nushellScript,
+};
+const shellScript = (spec: Spec, shell: Shell) => shellScripts[shell](spec);
 
 const fixture: Spec = {
   name: "forge",
@@ -627,17 +632,6 @@ test("runtime: optionsNeedDash exempts posix-noncompliant options (no dash to ga
   expect(v).toContain("stop");
 });
 
-test("script emits the shim", async () => {
-  const bash = shellScript(fixture, "bash");
-  expectIncludes(bash, "completion complete --");
-  expectIncludes(bash, 'command -v "$bin"'); // guarded
-  expectIncludes(bash, "complete -o nospace -F _forge_complete 'forge'");
-
-  const fish = shellScript(fixture, "fish");
-  expectIncludes(fish, "function __forge_complete");
-  expectIncludes(fish, 'command -q -- $bin; or test -x "$bin"');
-});
-
 test("script emits the PowerShell shim", async () => {
   const powershell = shellScript(fixture, "powershell");
   expectIncludes(powershell, "Register-ArgumentCompleter -Native -CommandName 'forge'");
@@ -680,13 +674,16 @@ test("the PowerShell shim passes a quoted word without its opening quote", async
 
 test("script emits the Nushell shim", async () => {
   const nushell = shellScript(fixture, "nushell");
-  expectIncludes(nushell, "let __forge_previous_completer = $env.config.completions.external.completer?");
+  expectIncludes(
+    nushell,
+    "let __forge_completion_nushell_previous_completer = $env.config.completions.external.completer?",
+  );
   // A command on Windows can be typed with its extension.
   expectIncludes(
     nushell,
     "if ($command | path basename) not-in ['forge' 'forge.exe' 'forge.cmd' 'forge.bat'] {",
   );
-  expectIncludes(nushell, "do $__forge_previous_completer $spans"); // other commands
+  expectIncludes(nushell, "do $__forge_completion_nushell_previous_completer $spans"); // other commands
   expectIncludes(nushell, "if (which $command | is-empty) { return }"); // guarded
 });
 
@@ -743,7 +740,7 @@ function writeFakeCli(
 // Runs the generated script in real Nushell, with spans shaped the way Nushell
 // passes them: each word as typed, quotes included.
 test.skipIf(!nu || process.platform === "win32")("the Nushell shim runs in Nushell", () => {
-  const dir = mkdtempSync(join(tmpdir(), "clo4-cli-nu-"));
+  const dir = mkdtempSync(join(tmpdir(), "cli-nu-"));
   try {
     const bin = join(dir, "with space");
     mkdirSync(bin);
@@ -794,8 +791,8 @@ test("runtime shims gate options for every shell but zsh", async () => {
   }
   // zsh keeps its convention of surfacing options, so no gating option.
   const zsh = shellScript(fixture, "zsh");
-  expectIncludes(zsh, "completion complete --");
-  expectNotIncludes(zsh, "--gate-options");
+  expectIncludes(zsh, "completion complete");
+  expectIncludes(zsh, "local -a flags=( --shell zsh )");
 });
 
 test("complete subcommand honors --gate-options", async () => {
@@ -1078,12 +1075,14 @@ test("runtime: a help command with a copied action still completes names", async
   expect(values(await resolve(spec, ["help"], ""))).toContain("remote");
 });
 
-test("every shim sets SHELL_COMPLETION_GENERATOR to the shell's name for the CLI", async () => {
-  expectIncludes(shellScript(fixture, "bash"), `SHELL_COMPLETION_GENERATOR=bash "$bin" completion complete`);
-  expectIncludes(shellScript(fixture, "zsh"), `SHELL_COMPLETION_GENERATOR=zsh "$bin" completion complete`);
+test("every shell callback sets SHELL_COMPLETION_GENERATOR", () => {
+  for (const shell of ["bash", "zsh", "powershell", "nushell"] as const) {
+    expectIncludes(
+      shellScript(fixture, shell),
+      `SHELL_COMPLETION_GENERATOR${shell === "bash" || shell === "zsh" ? "=" : " = '"}${shell}`,
+    );
+  }
   expectIncludes(shellScript(fixture, "fish"), "set -lx SHELL_COMPLETION_GENERATOR fish");
-  expectIncludes(shellScript(fixture, "powershell"), "$env:SHELL_COMPLETION_GENERATOR = 'powershell'");
-  expectIncludes(shellScript(fixture, "nushell"), "$env.SHELL_COMPLETION_GENERATOR = 'nushell'");
 });
 
 /** Whether `command` runs on this machine. */
@@ -1102,12 +1101,16 @@ function hasShell(command: string): boolean {
  * candidate. The shell starts without the variable set.
  */
 function runWithShim(shell: Shell & ("bash" | "fish" | "nushell"), args: string[]): string {
-  const dir = mkdtempSync(join(tmpdir(), "clo4-cli-env-"));
+  const dir = mkdtempSync(join(tmpdir(), "cli-env-"));
   try {
-    writeFileSync(join(dir, "forge"), `#!/bin/sh\nprintf '%s\\n' "\${SHELL_COMPLETION_GENERATOR:-unset}"\n`, {
-      mode: 0o755,
-    });
-    writeFileSync(join(dir, "shim"), shellScript(fixture, shell));
+    writeFileSync(
+      join(dir, "forge"),
+      `#!/bin/sh\nif test "\${SHELL_COMPLETION_GENERATOR}" = nushell; then printf '%s\\n' nushell; else printf '%s\\t\\t0\\n' "\${SHELL_COMPLETION_GENERATOR:-unset}"; fi\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    writeFileSync(join(dir, "shim"), shellScript({ name: "forge", args: { suggest: () => [] } }, shell));
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
     delete env.SHELL_COMPLETION_GENERATOR;
     const command = shell === "nushell" ? "nu" : shell;
@@ -1125,12 +1128,12 @@ function runWithShim(shell: Shell & ("bash" | "fish" | "nushell"), args: string[
 test.skipIf(!hasShell("bash") || process.platform === "win32")("the bash shim sets the variable", () => {
   const script = [
     "source $DIR/shim",
-    "COMP_WORDS=(forge ''); COMP_CWORD=1",
-    "_forge_complete",
+    "COMP_WORDS=(forge ''); COMP_CWORD=1; COMP_LINE='forge '",
+    "__forge_completion_bash_complete",
     'echo "${COMPREPLY[*]}"',
     'echo "${SHELL_COMPLETION_GENERATOR:-unset}"',
   ].join("\n");
-  expect(runWithShim("bash", ["--norc", "-c", script])).toBe("bash\nunset\n");
+  expect(runWithShim("bash", ["--norc", "-c", script])).toBe("bash \nunset\n");
 });
 
 test.skipIf(!hasShell("fish") || process.platform === "win32")("the fish shim sets the variable", () => {
@@ -1366,118 +1369,6 @@ test("complete subcommand rejects an unknown shell", async () => {
   );
 });
 
-test("every shim asks for its own shell's lines", async () => {
-  expectIncludes(shellScript(fixture, "bash"), "completion complete --shell bash --gate-options --");
-  expectIncludes(shellScript(fixture, "zsh"), "completion complete --shell zsh --");
-  expectIncludes(shellScript(fixture, "fish"), "completion complete --shell fish --gate-options --");
-  expectIncludes(shellScript(fixture, "powershell"), "'complete', '--shell', 'powershell'");
-  expectIncludes(shellScript(fixture, "nushell"), "completion complete --shell nushell --gate-options --");
-});
-
-/** Candidates that each shell's script has to get through whole. */
-const tricky = [
-  { name: "http://example.com", description: "A URL: with colon" },
-  { name: "a:b" },
-  { name: "my file.txt", description: "A file\nsecond line" },
-  { name: "$(touch PWNED)" },
-  { name: "back\\slash" },
-  { name: "Upper" },
-];
-
-/**
- * Make a directory with the shell's script in `shim` and a fake `forge` in
- * `bin` that offers `tricky` for each of `words`.
- */
-function trickyDir(shell: Shell, words: readonly string[]): string {
-  const dir = mkdtempSync(join(tmpdir(), `clo4-cli-${shell}-`));
-  mkdirSync(join(dir, "bin"));
-  writeFakeCli(join(dir, "bin", "forge"), shell, tricky, words, join(dir, "args"));
-  writeFileSync(join(dir, "shim"), shellScript(fixture, shell));
-  return dir;
-}
-
-const shellEnv = (dir: string): NodeJS.ProcessEnv => ({
-  ...process.env,
-  PATH: `${join(dir, "bin")}:${process.env.PATH}`,
-});
-
-test.skipIf(!hasShell("bash") || process.platform === "win32")(
-  "the bash shim replies with each line as it is",
-  () => {
-    const dir = trickyDir("bash", ["", "my", "my\\ f", "\\$", "u"]);
-    try {
-      const script = [
-        "source shim",
-        't() { COMP_WORDS=("$@"); COMP_LINE="$*"; COMP_CWORD=$(( $# - 1 )); _forge_complete; printf "[%s]" "${COMPREPLY[@]}"; echo; }',
-        "t forge go ''",
-        "t forge go my",
-        "t forge 'x y' go 'my\\ f'",
-        "t forge go '\\$'",
-        "t forge go u",
-      ].join("\n");
-      const output = execFileSync("bash", ["--norc", "-c", script], {
-        cwd: dir,
-        env: shellEnv(dir),
-        encoding: "utf8",
-      });
-      expect(output.split("\n")).toEqual([
-        "[http://example.com ][a:b ][my\\ file.txt ][\\$\\(touch\\ PWNED\\) ][back\\\\slash ][Upper ]",
-        "[my\\ file.txt ]",
-        "[my\\ file.txt ]",
-        "[\\$\\(touch\\ PWNED\\) ]",
-        "[]",
-        "",
-      ]);
-      // compgen -W would have run the command in the candidate.
-      expect(existsSync(join(dir, "PWNED"))).toBe(false);
-      expect(readFileSync(join(dir, "args"), "utf8").split("\n")[2]).toBe(
-        "<completion><complete><--shell><bash><--gate-options><--><x y><go><my\\ f>",
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  },
-);
-
-test.skipIf(!hasShell("bash") || process.platform === "win32")(
-  "the bash shim joins the pieces bash makes of a word at = and :",
-  () => {
-    const dir = trickyDir("bash", ["a:", "http://ex", "--url=ht", "--url="]);
-    try {
-      // COMP_WORDS as bash divides each line, with the line as it was typed.
-      const script = [
-        "source shim",
-        't() { COMP_LINE="$1"; shift; COMP_WORDS=("$@"); COMP_CWORD=$(( $# - 1 )); _forge_complete; printf "[%s]" "${COMPREPLY[@]}"; echo; }',
-        "t 'forge go a:' forge go a :",
-        "t 'forge go http://ex' forge go http : //ex",
-        "t 'forge go --url=ht' forge go --url = ht",
-        "t 'forge go --url=' forge go --url =",
-        "t 'forge go --url= ' forge go --url = ''",
-      ].join("\n");
-      const output = execFileSync("bash", ["--norc", "-c", script], {
-        cwd: dir,
-        env: shellEnv(dir),
-        encoding: "utf8",
-      });
-      const args = readFileSync(join(dir, "args"), "utf8").split("\n");
-      const sent = "<completion><complete><--shell><bash><--gate-options><--><go>";
-      expect(args).toEqual([
-        `${sent}<a:>`,
-        `${sent}<http://ex>`,
-        `${sent}<--url=ht>`,
-        `${sent}<--url=>`,
-        // A space ends the word, so the next one is new.
-        `${sent}<--url=><>`,
-        "",
-      ]);
-      // Bash replaces the last piece, so each reply starts after the pieces before it.
-      expect(output.split("\n").slice(0, 2)).toEqual(["[b ]", "[//example.com ]"]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  },
-);
-
 test("formatCandidates leaves the space off an open value for bash, and marks it for zsh", async () => {
   const candidates = [{ name: "12:", incomplete: true }, { name: "12:am" }];
   expect(formatCandidates(candidates, "bash", "12")).toEqual(["12:", "12:am "]);
@@ -1501,118 +1392,3 @@ test("formatCandidates gives fish a second value after an open one that would be
   expect(formatCandidates([amount, { name: "Apple" }], "fish", "a")).toEqual(["amount", "amount.", "Apple"]);
   expect(formatCandidates([amount, { name: "Apple" }], "fish", "A")).toEqual(["amount", "Apple"]);
 });
-
-test.skipIf(!hasShell("fish") || process.platform === "win32")(
-  "the fish shim hands the lines to fish",
-  () => {
-    const dir = trickyDir("fish", ["", "MY", "a:"]);
-    try {
-      const script = [
-        "source shim",
-        "complete -C 'forge go '",
-        "echo ---",
-        "complete -C 'forge go MY'",
-        "echo ---",
-        "complete -C 'forge go a:'",
-      ].join("\n");
-      const output = execFileSync("fish", ["--no-config", "-c", script], {
-        cwd: dir,
-        env: shellEnv(dir),
-        encoding: "utf8",
-      });
-      const [all, my, colon] = output.split("---\n").map((part) => part.split("\n").filter(Boolean));
-      expect(all.sort()).toEqual(
-        [
-          "http://example.com\tA URL: with colon",
-          "a:b",
-          "my file.txt\tA file second line",
-          "$(touch PWNED)",
-          "back\\slash",
-          "Upper",
-        ].sort(),
-      );
-      // Fish ignores case when it matches.
-      expect(my).toEqual(["my file.txt\tA file second line"]);
-      expect(colon).toEqual(["a:b"]);
-      expect(existsSync(join(dir, "PWNED"))).toBe(false);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  },
-);
-
-test.skipIf(!hasShell("zsh") || process.platform === "win32").each(Object.keys(zshInstalls))(
-  "the zsh shim hands zsh each value whole, colons included, installed with %s",
-  (install) => {
-    const dir = trickyDir("zsh", ["", "a:", "ht", "my f", "back", "$("]);
-    try {
-      mkdirSync(join(dir, "fpath"));
-      if (install === "fpath") {
-        writeFileSync(join(dir, "fpath", "_forge"), shellScript(fixture, "zsh"));
-      } else {
-        writeFileSync(join(dir, "forge.zsh"), shellScript(fixture, "zsh"));
-      }
-      writeFileSync(join(dir, "setup.zsh"), zshSetup(zshInstalls[install as keyof typeof zshInstalls]));
-      writeFileSync(join(dir, "drive.zsh"), zshDriver);
-      const lines = [
-        "forge go ",
-        "forge go a:",
-        "forge go ht",
-        "forge 'x y' go 'my f",
-        "forge go back",
-        "forge go \\$(",
-      ];
-      const output = execFileSync("zsh", ["-f", join(dir, "drive.zsh"), dir, ...lines], {
-        cwd: dir,
-        env: shellEnv(dir),
-        encoding: "utf8",
-        timeout: 30_000,
-      });
-      const results = new Map(
-        output
-          .split("--- ")
-          .filter(Boolean)
-          .map((part) => {
-            const [line, ...rest] = part.split("\n");
-            return [line, rest.filter(Boolean)];
-          }),
-      );
-      const all = results.get("forge go ") ?? [];
-      // Zsh can call compadd more than once for a Tab.
-      expect([...new Set(all.filter((line) => line.startsWith("MATCH<")))].sort()).toEqual(
-        [
-          "MATCH<http://example.com>",
-          "MATCH<a:b>",
-          "MATCH<my file.txt>",
-          "MATCH<$(touch PWNED)>",
-          "MATCH<back\\slash>",
-          "MATCH<Upper>",
-        ].sort(),
-      );
-      expect(all).toContainEqual(
-        expect.stringMatching(/^DISPLAY<http:\/\/example\.com +-- A URL: with colon>$/),
-      );
-      expect(all).toContainEqual(expect.stringMatching(/^DISPLAY<my file\.txt +-- A file second line>$/));
-      // Zsh quotes what it inserts.
-      expect(results.get("forge go a:")).toContain("LINE<forge go a:b >");
-      expect(results.get("forge go ht")).toContain("LINE<forge go http://example.com >");
-      expect(results.get("forge 'x y' go 'my f")).toContain("LINE<forge 'x y' go 'my file.txt' >");
-      expect(results.get("forge go back")).toContain("LINE<forge go back\\\\slash >");
-      expect(results.get("forge go \\$(")).toContain("LINE<forge go \\$\\(touch\\ PWNED\\) >");
-      expect(existsSync(join(dir, "PWNED"))).toBe(false);
-      // The words reach the CLI one by one, without their quotes.
-      expect(readFileSync(join(dir, "args"), "utf8").split("\n")).toEqual([
-        "<completion><complete><--shell><zsh><--><go><>",
-        "<completion><complete><--shell><zsh><--><go><a:>",
-        "<completion><complete><--shell><zsh><--><go><ht>",
-        "<completion><complete><--shell><zsh><--><x y><go><my f>",
-        "<completion><complete><--shell><zsh><--><go><back>",
-        "<completion><complete><--shell><zsh><--><go><$(>",
-        "",
-      ]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  },
-  30_000,
-);

@@ -3,7 +3,9 @@ title: Install shell completion
 description: Load completion from the installed CLI whenever your shell starts.
 ---
 
-Generate completion during shell startup. The shell script and its internal protocol can change between CLI releases. Loading fresh output keeps the shell integration matched to the installed executable.
+Initialize completion dynamically during shell startup. The shell script and its internal protocol can change between CLI releases. Loading fresh output keeps the shell integration matched to the installed executable.
+
+The completion command is available synchronously. Each shell subcommand imports only its own implementation when selected.
 
 Add `CLI.completion` to your root command's `subcommands`:
 
@@ -50,19 +52,6 @@ autoload -Uz compinit
 compinit
 ```
 
-The same script also works as a completion file on your `fpath`, which zsh loads the first time you press Tab instead of running `demo` each time a shell starts. Save it once, and again after you upgrade the CLI:
-
-```zsh
-mkdir -p ~/.zfunc
-demo completion zsh > ~/.zfunc/_demo
-```
-
-Then, in place of the `eval` line, add the directory to `fpath` in `~/.zshrc`, before `compinit` runs:
-
-```zsh
-fpath=(~/.zfunc $fpath)
-```
-
 ## Fish
 
 Add this line to `~/.config/fish/config.fish`:
@@ -93,13 +82,13 @@ Add this line to [your profile](https://learn.microsoft.com/en-us/powershell/mod
 demo completion powershell | Out-String | Invoke-Expression
 ```
 
-The pipeline combines the generated lines into a script and evaluates it in the current shell. Keep this command in the profile rather than appending its output to the profile.
+The PowerShell implementation loads on demand and uses in-process completion on each Tab. The pipeline combines the generated lines into a script and evaluates it in the current shell. Keep this command in the profile rather than appending its output to the profile.
 
 ## Nushell
 
 Nushell [parses sourced files before evaluating commands](https://www.nushell.sh/book/how_nushell_code_gets_run.html). It cannot source generated text directly from a pipeline.
 
-Regenerate an autoload file on every startup instead. Add these lines to `config.nu`:
+Write a fresh autoload file during every startup instead. Add these lines to `config.nu`:
 
 ```nu
 let completion_dir = ($nu.user-autoload-dirs | first)
@@ -107,7 +96,7 @@ mkdir $completion_dir
 demo completion nushell | save --force ($completion_dir | path join demo.nu)
 ```
 
-Nushell loads user autoload files after `config.nu`, so it loads the newly generated file during the same startup. The file is a regenerated cache, not a completion script to retain across CLI updates. See [Nushell startup configuration](https://www.nushell.sh/book/configuration.html#configuration-overview) for the file order.
+The Nushell implementation loads on demand and uses in-process completion on each Tab. Nushell loads user autoload files after `config.nu`, so it loads the newly generated file during the same startup. The startup file is a cache of the installed executable’s current output. See [Nushell startup configuration](https://www.nushell.sh/book/configuration.html#configuration-overview) for the file order.
 
 ## Troubleshooting
 
@@ -117,6 +106,6 @@ If the shell cannot find your executable, install it or add its directory to `PA
 
 If you previously saved a generated script, remove the old startup entry or completion file when switching to these instructions. In Zsh, register the function after `compinit` runs.
 
-If suggestions are slow, inspect imports and initialization at module scope. A completion request starts a new process. Put work that only execution needs inside actions, or [load commands on demand](./loading-commands.mdx).
+If dynamic suggestions are slow, inspect imports and initialization at module scope. Application callbacks start a new process. Put work that only execution needs inside actions, or [load commands on demand](./loading-commands.mdx).
 
 For custom argument values, see [Suggest values from application data](./suggest-values.mdx).

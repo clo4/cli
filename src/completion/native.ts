@@ -1,10 +1,10 @@
 /** Static spec metadata shared by the lazily loaded native shell generators. */
-import type { Arg, Option, Spec, Subcommand, Suggestion } from "./types.js";
-import { minArgs, maxArgs } from "./args.js";
-import { shownDescription } from "./help.js";
-import { optionKey } from "./scope.js";
-import { staticParser } from "./completion-parser.js";
-import { asArray } from "./util.js";
+import type { Arg, Option, Spec, Subcommand, Suggestion } from "../types.js";
+import { minArgs, maxArgs } from "../args.js";
+import { shownDescription } from "../help.js";
+import { optionKey } from "../scope.js";
+import { staticParser } from "./parser.js";
+import { asArray } from "../util.js";
 
 /** The first line shown by completion, normalized for the shell line protocol. */
 export function description(value: string | undefined): string {

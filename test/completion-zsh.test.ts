@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { build } from "tsdown";
-import config from "../tsdown.config.js";
-import { zshScript } from "../src/completion-zsh.js";
-import { fishScript } from "../src/completion-fish.js";
+import { buildCompletion } from "./build-completion.js";
+import { zshScript } from "../src/completion/zsh.js";
+import { fishScript } from "../src/completion/fish.js";
 import { complete } from "../src/complete.js";
-import { completion, formatCandidates } from "../src/completion.js";
+import { completion } from "../src/completion.js";
+import { formatCandidates } from "../src/completion/format.js";
 import { choice } from "../src/schemas.js";
 import { seq, optional } from "../src/combinators.js";
 import type { Spec, Subcommand } from "../src/types.js";
@@ -26,18 +26,7 @@ const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
 let serial = 0;
 
 beforeAll(async () => {
-  for (const entry of (Array.isArray(config) ? config : [config]).filter((entry) =>
-    [entry.entry].flat().some((name) => /^src\/(index|completion-(fish|zsh))\.ts$/.test(String(name))),
-  )) {
-    await build({
-      ...entry,
-      config: false,
-      outDir: join(dir, "dist"),
-      dts: false,
-      sourcemap: false,
-      logLevel: "silent",
-    });
-  }
+  await buildCompletion(join(dir, "dist"));
   writeFileSync(join(dir, "dist", "package.json"), '{"type":"module"}');
 }, 30_000);
 
@@ -460,4 +449,12 @@ run({name:${JSON.stringify(name)},subcommands:[completion],options:[{name:'--mod
     expect(result.trim().split("\n").sort()).toEqual(["--mode=vdebug@uk", "--mode=vdebug@us"]);
     expect(existsSync(marker)).toBe(false);
   }
+});
+
+zsh("command-derived helper names stay distinct when completions are initialized together", () => {
+  const names = ["namespace-a-b", "namespace-a_b", "namespace_2d_a_2d_b"];
+  const scripts = names.map((name, index) => zshScript({ name, args: { suggestions: [`value${index}`] } }));
+  const lines = names.map((name) => `${name} v`);
+  const result = drive(scripts.join("\n") + scripts[0], names[0], lines);
+  lines.forEach((line, index) => expect(result.get(line)).toContain(`LINE<${names[index]} value${index} >`));
 });

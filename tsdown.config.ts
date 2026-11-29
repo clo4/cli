@@ -12,10 +12,9 @@ import type { UserConfig } from "tsdown";
 //   * One entry per build means each output is fully self-contained (no shared
 //     chunk to load), which roughly halves index's import→finish time.
 //
-// Native Bash, Fish and Zsh generators load only through their completion subcommands.
-// Keep those imports external in the index build and build each separately as a
-// self-contained module, so an ordinary run loads index.js without shared chunks.
-// Other shells keep their small in-process adapters.
+// Shell implementations and the callback body load only when invoked. Keep
+// their imports external in index and build each as a self-contained module,
+// so an ordinary run loads index.js without shared chunks.
 //
 // The package has no runtime dependencies, and the source has no static
 // imports of node builtins (the `process` and `node:fs` uses are guarded), so each
@@ -43,11 +42,23 @@ export default defineConfig([
     entry: ["src/index.ts"],
     clean: true,
     minify: true,
-    deps: { neverBundle: ["./completion-bash.js", "./completion-fish.js", "./completion-zsh.js"] },
+    deps: {
+      neverBundle: [
+        "./completion/bash.js",
+        "./completion/fish.js",
+        "./completion/zsh.js",
+        "./completion/powershell.js",
+        "./completion/nushell.js",
+        "./completion/runtime.js",
+      ],
+    },
   },
-  { ...shared, entry: ["src/completion-bash.ts"], clean: false },
-  { ...shared, entry: ["src/completion-fish.ts"], clean: false },
-  { ...shared, entry: ["src/completion-zsh.ts"], clean: false },
+  { ...shared, entry: { "completion/bash": "src/completion/bash.ts" }, clean: false },
+  { ...shared, entry: { "completion/fish": "src/completion/fish.ts" }, clean: false },
+  { ...shared, entry: { "completion/zsh": "src/completion/zsh.ts" }, clean: false },
+  { ...shared, entry: { "completion/powershell": "src/completion/powershell.ts" }, clean: false },
+  { ...shared, entry: { "completion/nushell": "src/completion/nushell.ts" }, clean: false },
+  { ...shared, entry: { "completion/runtime": "src/completion/runtime.ts" }, clean: false },
   { ...shared, entry: ["src/testing.ts"], clean: false },
   { ...shared, entry: ["src/analyze.ts"], clean: false },
 ]);

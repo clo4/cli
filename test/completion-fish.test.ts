@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { build } from "tsdown";
-import config from "../tsdown.config.js";
-import { fishScript } from "../src/completion-fish.js";
+import { buildCompletion } from "./build-completion.js";
+import { fishScript } from "../src/completion/fish.js";
 import { complete } from "../src/complete.js";
-import { completion, formatCandidates } from "../src/completion.js";
+import { completion } from "../src/completion.js";
+import { formatCandidates } from "../src/completion/format.js";
 import type { Spec, Subcommand } from "../src/types.js";
 import { generator } from "./fuzz/generate.js";
 import { asArray } from "../src/util.js";
@@ -22,18 +22,7 @@ const shellEnv = { ...process.env, PATH: `${dir}:${process.env.PATH}`, XDG_CONFI
 let serial = 0;
 
 beforeAll(async () => {
-  for (const entry of (Array.isArray(config) ? config : [config]).filter((entry) =>
-    [entry.entry].flat().some((name) => name === "src/index.ts" || name === "src/completion-fish.ts"),
-  )) {
-    await build({
-      ...entry,
-      config: false,
-      outDir: join(dir, "dist"),
-      dts: false,
-      sourcemap: false,
-      logLevel: "silent",
-    });
-  }
+  await buildCompletion(join(dir, "dist"));
   writeFileSync(join(dir, "dist", "package.json"), '{"type":"module"}');
 }, 30_000);
 
@@ -511,10 +500,17 @@ fish("native templates combine with suggesters and static values, preserving fir
 fish("scripts can be sourced repeatedly and namespaces do not collide", () => {
   const first: Spec = { name: "native-a-b", args: { suggestions: ["first"] } };
   const second: Spec = { name: "native-a_b", args: { suggestions: ["second"] } };
-  const script = fishScript(first) + fishScript(second) + fishScript(first);
+  const third: Spec = { name: "native_2d_a_2d_b", args: { suggestions: ["third"] } };
+  const script = fishScript(first) + fishScript(second) + fishScript(third) + fishScript(first);
   expect(
-    drive(script, ["native-a-b ", "native-a_b ", "command native-a-b ", "echo hi | native-a_b "]),
-  ).toEqual([["first"], ["second"], ["first"], ["second"]]);
+    drive(script, [
+      "native-a-b ",
+      "native-a_b ",
+      "command native-a-b ",
+      "echo hi | native-a_b ",
+      "native_2d_a_2d_b ",
+    ]),
+  ).toEqual([["first"], ["second"], ["first"], ["second"], ["third"]]);
 });
 
 fish("native files cannot expose hidden command names or replace command descriptions", () => {

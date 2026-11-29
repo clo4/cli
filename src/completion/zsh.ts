@@ -5,9 +5,11 @@
  *
  * @module
  */
-import type { Spec, Subcommand } from "./types.js";
-import { compileCompletionSpec } from "./completion-native.js";
-import { print } from "./util.js";
+import type { Spec, Subcommand } from "../types.js";
+import { compileCompletionSpec } from "./native.js";
+import { print } from "../util.js";
+
+import { completionName } from "./shell.js";
 
 function quote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
@@ -15,7 +17,7 @@ function quote(value: string): string {
 
 /** Generate sourceable and autoloadable Zsh completion without entering loaders. */
 export function zshScript(spec: Spec): string {
-  const prefix = `__clo4_zsh_${Array.from(spec.name, (char) => char.codePointAt(0)!.toString(16)).join("_")}`;
+  const prefix = completionName(spec.name, "zsh");
   const data: string[] = [];
   compileCompletionSpec(spec, {
     data(group, id, field, values) {
@@ -26,7 +28,7 @@ export function zshScript(spec: Spec): string {
   });
   return [
     `#compdef ${spec.name.replace(/[\r\n]/g, " ")}`,
-    `# Native Zsh completions. Regenerate after upgrading the CLI.`,
+    `# Native Zsh completions. Load fresh output during shell startup.`,
     runtime.replaceAll("@P@", prefix).replaceAll("@{", "${").replace("@DATA@", data.join("\n")),
     `if (( \${+compstate} )); then`,
     `  ${prefix}_complete "$@"`,

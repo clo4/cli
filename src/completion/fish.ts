@@ -8,9 +8,11 @@
  *
  * @module
  */
-import type { Spec, Subcommand } from "./types.js";
-import { compileCompletionSpec, description, printable } from "./completion-native.js";
-import { asArray, print } from "./util.js";
+import type { Spec, Subcommand } from "../types.js";
+import { compileCompletionSpec, description, printable } from "./native.js";
+import { asArray, print } from "../util.js";
+
+import { completionName } from "./shell.js";
 
 /** Single-quote for Fish, including a second quoting pass for complete -a. */
 function quote(value: string): string {
@@ -19,8 +21,7 @@ function quote(value: string): string {
 
 /** Generate a script without entering (or importing) any lazy command. */
 export function fishScript(spec: Spec): string {
-  // Encoding every code point avoids collisions between e.g. foo-bar and foo_bar.
-  const prefix = `__clo4_fish_${Array.from(spec.name, (char) => char.codePointAt(0)!.toString(16)).join("_")}`;
+  const prefix = completionName(spec.name, "fish");
   const data: string[] = [];
   const rules: string[] = [];
   const register = (condition: string, candidates: string, desc = "") => {
@@ -58,7 +59,7 @@ export function fishScript(spec: Spec): string {
   });
   register("condition fallback", `(${prefix}_callback all)`);
   return [
-    `# Native Fish completions for ${spec.name.replace(/[\r\n]/g, " ")}. Regenerate after upgrading the CLI.`,
+    `# Native Fish completions for ${spec.name.replace(/[\r\n]/g, " ")}. Load fresh output during shell startup.`,
     `complete -c ${quote(spec.name)} -e`,
     ...data,
     runtime.replaceAll("@P@", prefix),

@@ -5,9 +5,11 @@
  *
  * @module
  */
-import type { Spec, Subcommand } from "./types.js";
-import { compileCompletionSpec } from "./completion-native.js";
-import { print } from "./util.js";
+import type { Spec, Subcommand } from "../types.js";
+import { compileCompletionSpec } from "./native.js";
+import { print } from "../util.js";
+
+import { completionName } from "./shell.js";
 
 function quote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
@@ -15,7 +17,7 @@ function quote(value: string): string {
 
 /** Generate Bash 3.2-compatible completion without entering lazy loaders. */
 export function bashScript(spec: Spec): string {
-  const prefix = `__clo4_bash_${Array.from(spec.name, (char) => char.codePointAt(0)!.toString(16)).join("_")}`;
+  const prefix = completionName(spec.name, "bash");
   const data: string[] = [];
   compileCompletionSpec(spec, {
     data(group, id, field, values) {
@@ -25,7 +27,7 @@ export function bashScript(spec: Spec): string {
     },
   });
   return [
-    `# Native Bash completions for ${spec.name.replace(/[\r\n]/g, " ")}. Regenerate after upgrading the CLI.`,
+    `# Native Bash completions for ${spec.name.replace(/[\r\n]/g, " ")}. Load fresh output during shell startup.`,
     runtime.replaceAll("@P@", prefix).replaceAll("@{", "${").replace("@DATA@", data.join("\n")),
     `complete -o nospace -F ${prefix}_complete -- ${quote(spec.name)}`,
     "",
