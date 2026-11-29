@@ -23,6 +23,10 @@ source <(demo completion bash)
 
 The shell loads the generated script directly. There is no completion file to update when the CLI changes.
 
+`bash` is a subcommand that imports its native generator on demand. The generated script completes commands, options, static values and finite parser grammars in Bash without starting the executable. Filesystem templates use Bash's built-in `compgen`, including directory suffixes. Quoted words, escaped spaces and attached values such as `--target=prod` keep their shell quoting. The script uses Bash 3.2-compatible syntax and requires no `bash-completion` package.
+
+The finite parser grammars and runtime fallbacks described in the Zsh section also apply to Bash. Suggesters receive the same context as in-process completion, and unloaded commands delegate to the executable. Ordinary CLI execution does not import the generator.
+
 ## Zsh
 
 Add this line to `~/.zshrc`, after your existing `compinit` call:

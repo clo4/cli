@@ -17,12 +17,7 @@ const files = () => readdirSync(dir).filter((file) => file.endsWith(".js"));
 
 beforeAll(async () => {
   for (const entry of (Array.isArray(config) ? config : [config]).filter((entry) =>
-    [entry.entry]
-      .flat()
-      .some(
-        (name) =>
-          name === "src/index.ts" || name === "src/completion-fish.ts" || name === "src/completion-zsh.ts",
-      ),
+    [entry.entry].flat().some((name) => /^src\/(index|completion-(bash|fish|zsh))\.ts$/.test(String(name))),
   )) {
     await build({ ...entry, config: false, outDir: dir, dts: false, sourcemap: false, logLevel: "silent" });
   }
@@ -32,13 +27,19 @@ beforeAll(async () => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 test("the native shell generators are separate and the main bundle has no static imports", () => {
-  expect(files().sort()).toEqual(["completion-fish.js", "completion-zsh.js", "index.js"]);
+  expect(files().sort()).toEqual([
+    "completion-bash.js",
+    "completion-fish.js",
+    "completion-zsh.js",
+    "index.js",
+  ]);
+  expect(readFileSync(join(dir, "index.js"), "utf8")).not.toContain("Native Bash completions");
   expect(readFileSync(join(dir, "index.js"), "utf8")).not.toContain("Native Fish completions");
   expect(readFileSync(join(dir, "index.js"), "utf8")).not.toContain("Native Zsh completions");
   expect(readFileSync(join(dir, "index.js"), "utf8")).not.toMatch(/^import[^(]/m);
 });
 
-test.each(["fish", "zsh"])("ordinary execution succeeds without the native %s module", (shell) => {
+test.each(["bash", "fish", "zsh"])("ordinary execution succeeds without the native %s module", (shell) => {
   const module = join(dir, `completion-${shell}.js`);
   renameSync(module, `${module}.held`);
   try {
@@ -86,10 +87,14 @@ test("a consumer's bundled CLI keeps native generation lazy without shared runti
   expect(main?.type).toBe("chunk");
   if (main?.type === "chunk") {
     expect(main.imports).toEqual([]);
-    expect(main.dynamicImports).toHaveLength(2);
+    expect(main.dynamicImports).toHaveLength(3);
+    expect(main.code).not.toContain("Native Bash completions");
     expect(main.code).not.toContain("Native Zsh completions");
     expect(main.code).not.toContain("Native Fish completions");
   }
+  expect(
+    output.some((chunk) => chunk.type === "chunk" && chunk.code.includes("Native Bash completions")),
+  ).toBe(true);
   expect(
     output.some((chunk) => chunk.type === "chunk" && chunk.code.includes("Native Fish completions")),
   ).toBe(true);

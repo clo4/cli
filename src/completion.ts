@@ -1,6 +1,6 @@
 /**
  * The `completion` command: a script for each shell, and the hidden command
- * those scripts use for application values. Fish and Zsh generate native rules
+ * those scripts use for application values. Bash, Fish and Zsh generate native rules
  * in separate modules; the other shells adapt {@link complete}.
  *
  * @module
@@ -403,6 +403,11 @@ const completeCommand: Subcommand = {
       hidden: true,
     },
     {
+      name: "--raw",
+      description: "Print unquoted values with descriptions and incomplete flags",
+      hidden: true,
+    },
+    {
       name: "--empty-word",
       description: "The word being completed is empty, so every word is before it",
     },
@@ -423,7 +428,7 @@ const completeCommand: Subcommand = {
       completions,
       options.get("--shell") as Shell,
       word,
-      options.has("--values-only"),
+      options.has("--values-only") || options.has("--raw"),
     );
     if (lines.length > 0) {
       print(lines.join("\n"));
@@ -438,10 +443,9 @@ const completeCommand: Subcommand = {
  * Generate and load the script at shell startup. The script and its internal
  * completion protocol can change between releases.
  *
- * Fish and Zsh complete static specs and finite parser grammars in the shell.
+ * Bash, Fish and Zsh complete static specs and finite parser grammars in the shell.
  * They start the CLI for suggesters, complex parsers and unloaded commands.
- * Other shells start the CLI on
- * each completion request. Scripts set
+ * Other shells start the CLI on each completion request. Scripts set
  * `SHELL_COMPLETION_GENERATOR` to the shell name. Completion calls argument
  * suggesters without running the selected command's action.
  */
@@ -456,6 +460,11 @@ export const completion: Subcommand = {
   },
   subcommands: [
     completeCommand,
+    {
+      name: "bash",
+      description: "Print native Bash completions",
+      loadSpec: () => import("./completion-bash.js").then((module) => module.bashCommand),
+    },
     {
       name: "fish",
       description: "Print native Fish completions",

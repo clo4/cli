@@ -822,10 +822,10 @@ test("complete subcommand reads every word as before an empty word with --empty-
   expect(offered).not.toContain("build");
 });
 
-test("completion subcommand prints the shim", async () => {
+test("completion subcommand prints native Bash completion", async () => {
   const result = await captureConsole(() => run(fixture, ["completion", "bash"]));
   expect(result.code).toBe(0);
-  expectIncludes(result.stdout, "completion complete --");
+  expectIncludes(result.stdout, "Native Bash completions");
 });
 
 test("completion subcommand lists shells when none is given", async () => {
