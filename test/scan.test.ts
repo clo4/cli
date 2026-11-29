@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 
-import { parse, readNames, readNext } from "../src/parse.js";
+import { readNext } from "../src/completion/resolve.js";
+import { parse, readNames } from "../src/parse.js";
 import type { Arg, Option, Spec, Subcommand } from "../src/types.js";
 import { map, readToken } from "./helpers.js";
 

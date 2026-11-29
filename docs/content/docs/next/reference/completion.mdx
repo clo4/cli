@@ -5,6 +5,12 @@ description: What the word being typed can become, and how an argument offers va
 
 Completion reads the line the way the parser does, so it offers only what the parser would accept there. All supported shells register native rules for static completion and finite parser grammars, and call the application for suggesters, complex parser-derived values and unloaded commands. [Suggest values from application data](../guides/suggest-values.mdx) is the guide.
 
+Import the function and types on this page from `@clo4/cli/completion`. The built-in command stays available as `CLI.completion` from `@clo4/cli`.
+
+```ts
+import { complete, type CompleteOptions, type Suggestion } from "@clo4/cli/completion";
+```
+
 ## `complete(spec, before, word, options?)` [#complete]
 
 ```ts
@@ -63,3 +69,7 @@ A plain string is a suggestion without a description. [`complete`](#complete) gi
 `"filepaths" | "folders" | ["folders", "filepaths"] | ["filepaths", "folders"]`
 
 Complete paths with the shell's own path completion. It has no effect on parsing.
+
+## `Shell` [#shell]
+
+`"bash" | "zsh" | "fish" | "powershell" | "nushell"`: the shells `CLI.completion` prints scripts for.

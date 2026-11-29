@@ -1,7 +1,8 @@
 /** Compile bounded parser completions into a finite lookup table for shells. */
-import type { Arg, Suggestion } from "../types.js";
-import { describeParser, parserCompletions } from "../description.js";
-import { bare, isParser } from "../schemas.js";
+import type { Arg } from "../types.js";
+import type { Suggestion } from "./types.js";
+import { describeParser } from "../description.js";
+import { accepts, bare, completionsOf, isParser } from "../schemas.js";
 import type { Part } from "../schemas.js";
 
 interface ParserTable {
@@ -122,4 +123,24 @@ export function staticParser(arg: Arg): ParserTable | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * What the partly typed `word` could become, as the parser of `arg` says, for
+ * completion to offer. A built-in parser gives the text that can come next,
+ * and a value that isn't whole yet, like `1920x`, is `incomplete`. Another schema
+ * gives the values its JSON Schema lists. It's a function of its own so that
+ * a CLI that never completes leaves it out of a bundle.
+ */
+export function parserCompletions(arg: Arg, word: string): Suggestion[] {
+  const parse = arg.parse;
+  if (parse === undefined) {
+    return [];
+  }
+  if (isParser(parse)) {
+    return completionsOf(parse, word).map((value) =>
+      accepts(parse, value) ? { name: value } : { name: value, incomplete: true },
+    );
+  }
+  return (describeParser(arg)?.choices ?? []).map((name) => ({ name }));
 }

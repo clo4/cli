@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { buildCompletion } from "./build-completion.js";
 import { fishScript } from "../src/completion/fish.js";
-import { complete } from "../src/complete.js";
+import { complete } from "../src/completion/index.js";
 import { completion } from "../src/completion.js";
 import { formatCandidates } from "../src/completion/format.js";
 import type { Spec, Subcommand } from "../src/types.js";

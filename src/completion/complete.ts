@@ -5,20 +5,20 @@
  * relationship rules, and the values of the argument the word is for, from its
  * `suggestions`, `suggest`, `template` or parser.
  *
- * The other shells adapt {@link complete}; native shells use its argument
- * resolution for application callbacks.
+ * Native shells use this argument resolution for application callbacks.
  *
  * @module
  */
 
-import type { Arg, SingleOrArray, Spec, Suggestion, SuggestInit, Template } from "./types.js";
-import { parserCompletions } from "./description.js";
-import { shownDescription } from "./help.js";
-import { readNext } from "./parse.js";
-import type { NextToken } from "./parse.js";
-import { formStart } from "./scope.js";
-import { host } from "./host.js";
-import { asArray, singleOrArray } from "./util.js";
+import type { Arg, SingleOrArray, Spec } from "../types.js";
+import type { Suggestion, SuggestInit, Template } from "./types.js";
+import { parserCompletions } from "./parser.js";
+import { shownDescription } from "../help.js";
+import { readNext } from "./resolve.js";
+import type { NextToken } from "./resolve.js";
+import { formStart } from "../scope.js";
+import { entries, windows } from "../host.js";
+import { asArray, singleOrArray } from "../util.js";
 
 /** The first line of a description as help shows it. */
 function firstLine(description: string | undefined): string | undefined {
@@ -48,16 +48,16 @@ function offered(suggestion: Suggestion | string): Suggestion {
 /** The file system entries that `word` could become, for a path template. */
 function paths(word: string, template: Template): Suggestion[] {
   // Windows paths can use either separator. Elsewhere `\` is part of a name.
-  const isWindows = host.windows();
+  const isWindows = windows();
   const slash = Math.max(word.lastIndexOf("/"), isWindows ? word.lastIndexOf("\\") : -1);
   const dir = slash >= 0 ? word.slice(0, slash + 1) : "";
   const base = slash >= 0 ? word.slice(slash + 1) : word;
   // A folder ends with the separator the user typed last.
   const separator = slash >= 0 ? word[slash] : "/";
   const foldersOnly = template === "folders";
-  const entries = host.entries((isWindows ? dir.replaceAll("\\", "/") : dir) || ".");
+  const foundEntries = entries((isWindows ? dir.replaceAll("\\", "/") : dir) || ".");
   const found: Suggestion[] = [];
-  for (const entry of entries ?? []) {
+  for (const entry of foundEntries ?? []) {
     if (!entry.name.startsWith(base)) {
       continue;
     }
@@ -131,14 +131,14 @@ function wanted(next: NextToken, word: string, optionsNeedDash: boolean) {
  * subcommands, options, and the values of the argument the word is for.
  * `before` is the words after the program's name. Each value is offered once.
  *
- * It's what the `completion` command's scripts ask a CLI on each Tab, and the
- * way to complete a CLI's command line anywhere else, like in a prompt.
+ * The `completion` command uses this for runtime callbacks. Import it from
+ * `@clo4/cli/completion` to complete a command line elsewhere, like in a prompt.
  *
  * The caller matches the suggestions against `word`, because each shell
- * matches its own way: fish fuzzily, zsh by the user's matcher-list, and
- * PowerShell and Nushell in any case. Only what's worked out from `word`
- * depends on it, like the files a template lists, or how a parser's pattern
- * goes on.
+ * matches its own way: fish fuzzily, zsh by the user's matcher-list,
+ * PowerShell usually ignoring case, and Nushell by its configured matcher.
+ * Only what's worked out from `word` depends on it, like the files a template
+ * lists, or how a parser's pattern goes on.
  */
 export async function complete(
   spec: Spec,

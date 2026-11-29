@@ -9,6 +9,8 @@ The package uses ECMAScript modules and has no runtime dependencies. It includes
 
 `@clo4/cli` exports the runtime API and public types. Its default export contains the same runtime values as its named exports.
 
+`@clo4/cli/completion` exports `complete` for prompts, REPLs and custom shell integrations, plus completion-specific types. Shell integration only needs `CLI.completion` from the main entrypoint: its command descriptors are eager, and the selected implementation loads on demand. Ordinary invocations do not load the completion resolver or shell generators.
+
 `@clo4/cli/testing` exports spec validation. Import it in tests rather than in the CLI's entry file.
 
 ## API stability

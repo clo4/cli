@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
-import { complete } from "../src/complete.js";
+import { complete } from "../src/completion/index.js";
 import { formatCandidates } from "../src/completion/format.js";
 import { powershellScript } from "../src/completion/powershell.js";
 import { nushellScript } from "../src/completion/nushell.js";
@@ -13,11 +13,12 @@ import { bashScript } from "../src/completion/bash.js";
 import { fishScript } from "../src/completion/fish.js";
 import { zshScript } from "../src/completion/zsh.js";
 import { completion } from "../src/completion.js";
-import type { Shell } from "../src/completion.js";
+import type { Shell } from "../src/completion/index.js";
 import { helpCommand } from "../src/help.js";
 
 import { parse } from "../src/parse.js";
-import type { Spec, Subcommand, Suggestion, SuggestInit } from "../src/types.js";
+import type { Spec, Subcommand } from "../src/types.js";
+import type { Suggestion, SuggestInit } from "../src/completion/types.js";
 import { asArray } from "../src/util.js";
 import { captureConsole, expectIncludes, expectNotIncludes, run } from "./helpers.js";
 

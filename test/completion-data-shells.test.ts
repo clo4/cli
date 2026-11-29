@@ -8,7 +8,7 @@ import { powershellScript } from "../src/completion/powershell.js";
 import { nushellScript } from "../src/completion/nushell.js";
 import { completionName, nuQuote, psQuote } from "../src/completion/shell.js";
 import { formatCandidates } from "../src/completion/format.js";
-import { complete } from "../src/complete.js";
+import { complete } from "../src/completion/index.js";
 import { completion } from "../src/completion.js";
 import { choice } from "../src/schemas.js";
 import { optional, seq } from "../src/combinators.js";

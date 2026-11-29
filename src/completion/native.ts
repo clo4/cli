@@ -1,5 +1,6 @@
 /** Static spec metadata shared by the lazily loaded native shell generators. */
-import type { Arg, Option, Spec, Subcommand, Suggestion } from "../types.js";
+import type { Arg, Option, Spec, Subcommand } from "../types.js";
+import type { Suggestion } from "./types.js";
 import { minArgs, maxArgs } from "../args.js";
 import { shownDescription } from "../help.js";
 import { optionKey } from "../scope.js";

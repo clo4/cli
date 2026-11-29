@@ -10,57 +10,6 @@ import { print } from "./util.js";
 
 const shellNames = ["bash", "zsh", "fish", "powershell", "nushell"] as const;
 
-/** Shells supported by the built-in `completion` subcommand. */
-export type Shell = (typeof shellNames)[number];
-
-/** The parser shared by the shell argument and callback option. */
-const shellSchema = /* @__PURE__ */ choice(...shellNames);
-
-/**
- * Hidden machine-facing subcommand for completion that needs the runtime.
- * The words after `--` are the command line; the last is the word being
- * completed. Prints the wire format selected by `--shell`.
- */
-const completeCommand: Subcommand = {
-  name: "complete",
-  description: "Resolve completion candidates for a partial command line",
-  hidden: true,
-  options: [
-    {
-      name: "--shell",
-      description: "Print the lines this shell's completion script reads",
-      // The built-ins use the public interface the way any spec does, so this
-      // parser costs each Tab what a parser costs any CLI that has one. Make
-      // that cheaper in the shared code rather than leave the parser out here.
-      args: { name: "shell", parse: shellSchema },
-      isRequired: true,
-    },
-    {
-      name: "--gate-options",
-      description: "Only suggest options after a leading dash",
-    },
-    {
-      name: "--values-only",
-      description: "Resolve argument suggestions without filesystem templates",
-      hidden: true,
-    },
-    {
-      name: "--raw",
-      description: "Print unquoted values with descriptions and incomplete flags",
-      hidden: true,
-    },
-    {
-      name: "--empty-word",
-      description: "The word being completed is empty, so every word is before it",
-    },
-  ],
-  args: { name: "words", isVariadic: true, isOptional: true },
-  async action(init) {
-    const { completeAction } = await import("./completion/runtime.js");
-    return completeAction(init);
-  },
-};
-
 /**
  * Subcommand that prints an installation script for the requested shell.
  * Without an argument, list supported shells. Add it to the root's `subcommands`.
@@ -80,10 +29,15 @@ export const completion: Subcommand = {
     name: "shell",
     isOptional: true,
     description: "Shell to print the script for",
-    parse: shellSchema,
+    parse: /* @__PURE__ */ choice(...shellNames),
   },
   subcommands: [
-    completeCommand,
+    {
+      name: "complete",
+      description: "Resolve completion candidates for a partial command line",
+      hidden: true,
+      loadSpec: () => import("./completion/runtime.js").then((module) => module.completeCommand),
+    },
     {
       name: "bash",
       description: "Print native Bash completions",

@@ -136,10 +136,12 @@ Here, `loadPlugins` is application code. Keep any initialization that your sugge
 
 ## Complete a command line anywhere
 
-The shell scripts are one use of `CLI.complete`. It says what the word being typed can become after the words before it, the way the parser reads the line, so a prompt, a REPL or a script for another shell completes exactly as the built-in shells do:
+For a prompt, a REPL or another shell integration, import `complete` from `@clo4/cli/completion`. It says what the word being typed can become after the words before it, the way the parser reads the line:
 
 ```ts
-const completions = await CLI.complete(spec, ["deploy", "--target"], "pro");
+import { complete } from "@clo4/cli/completion";
+
+const completions = await complete(spec, ["deploy", "--target"], "pro");
 // [{ name: "production" }]
 ```
 

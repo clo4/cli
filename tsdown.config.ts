@@ -1,9 +1,9 @@
 import { defineConfig } from "tsdown";
 import type { UserConfig } from "tsdown";
 
-// The package publicly exports three entries (see package.json "exports"):
-// "." (index), "./testing" and "./analyze". They are built as SEPARATE
-// single-entry bundles on purpose:
+// The package publicly exports four entries (see package.json "exports"):
+// "." (index), "./completion", "./testing" and "./analyze". Their JavaScript
+// is built as separate single-entry bundles on purpose:
 //
 //   * Listing the internal modules (parse, help, completion and the rest) as
 //     entries — or even just bundling index + testing together — makes rolldown
@@ -22,7 +22,7 @@ import type { UserConfig } from "tsdown";
 // from Node, so it targets "node".
 const shared = {
   format: ["esm"],
-  dts: true,
+  dts: false,
   sourcemap: true,
   platform: "node",
   target: "es2022",
@@ -53,6 +53,7 @@ export default defineConfig([
       ],
     },
   },
+  { ...shared, entry: { "completion/index": "src/completion/index.ts" }, clean: false },
   { ...shared, entry: { "completion/bash": "src/completion/bash.ts" }, clean: false },
   { ...shared, entry: { "completion/fish": "src/completion/fish.ts" }, clean: false },
   { ...shared, entry: { "completion/zsh": "src/completion/zsh.ts" }, clean: false },
@@ -61,4 +62,17 @@ export default defineConfig([
   { ...shared, entry: { "completion/runtime": "src/completion/runtime.ts" }, clean: false },
   { ...shared, entry: ["src/testing.ts"], clean: false },
   { ...shared, entry: ["src/analyze.ts"], clean: false },
+  {
+    ...shared,
+    // Bundle declarations together so every public entrypoint refers to the
+    // same spec and suggestion types. Their shared chunks contain no JS.
+    entry: {
+      index: "src/index.ts",
+      "completion/index": "src/completion/index.ts",
+      testing: "src/testing.ts",
+      analyze: "src/analyze.ts",
+    },
+    dts: { emitDtsOnly: true },
+    clean: false,
+  },
 ]);

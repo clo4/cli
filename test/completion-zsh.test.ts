@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { buildCompletion } from "./build-completion.js";
 import { zshScript } from "../src/completion/zsh.js";
 import { fishScript } from "../src/completion/fish.js";
-import { complete } from "../src/complete.js";
+import { complete } from "../src/completion/index.js";
 import { completion } from "../src/completion.js";
 import { formatCandidates } from "../src/completion/format.js";
 import { choice } from "../src/schemas.js";

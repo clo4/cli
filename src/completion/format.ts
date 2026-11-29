@@ -1,6 +1,5 @@
 /** Shell callback wire formats, independent of script generation. */
-import type { Suggestion } from "../types.js";
-import type { Shell } from "../completion.js";
+import type { Shell, Suggestion } from "./types.js";
 import { psQuote, nuQuote, startsWithAnyCase } from "./shell.js";
 
 interface Candidate {

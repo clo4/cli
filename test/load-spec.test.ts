@@ -1,10 +1,11 @@
 import { expect, test, vi } from "vitest";
 
-import { complete } from "../src/complete.js";
+import { complete } from "../src/completion/index.js";
 import { getHelp } from "../src/help.js";
 import type { HelpConfig } from "../src/help.js";
 import { help, helpCommand } from "../src/index.js";
-import { parse, readNext, tokenReader } from "../src/parse.js";
+import { readNext } from "../src/completion/resolve.js";
+import { parse, tokenReader } from "../src/parse.js";
 import * as Testing from "../src/testing.js";
 import type { ActionInit, NonEmptyArray, Spec, Subcommand } from "../src/types.js";
 import { asArray } from "../src/util.js";
