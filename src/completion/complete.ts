@@ -237,16 +237,15 @@ function optionCompletions(next: NextToken): Suggestion[] {
     if (option.isRequired) {
       description = description ? `${description} [required]` : "[required]";
     }
-    // A name joined to its value by a separator is offered with the separator,
-    // so the next Tab completes the value, with no space between. A name
-    // joined with nothing between, like `-` in `-5`, is only the option once
-    // the value is typed, so it isn't offered. An option's names all take the
-    // same separator.
-    const joined = forms.filter((form) => form.join !== "");
-    const name = singleOrArray(joined.map(formStart));
+    // A name that requires its value joined by a separator is offered with
+    // the separator, so the next Tab completes the value, with no space
+    // between. An option's names all take the same separator. One whose value
+    // is optional is offered bare, since it's complete without one.
+    const bare = asArray(option.args)[0]?.isOptional === true;
+    const name = singleOrArray(forms.map((form) => (bare ? form.name : formStart(form))));
     if (name !== undefined) {
       const suggestion: Suggestion = { name, description };
-      if (joined[0].join !== null) {
+      if (!bare && forms[0].join !== null) {
         suggestion.incomplete = true;
       }
       (option.isRequired ? required : optional).push(suggestion);

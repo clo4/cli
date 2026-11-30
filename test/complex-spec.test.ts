@@ -28,7 +28,6 @@ function forge(): Spec {
       {
         name: ["remote", "r"],
         description: "Manage remotes.",
-        requiresSubcommand: true,
         subcommands: [
           {
             name: "add",

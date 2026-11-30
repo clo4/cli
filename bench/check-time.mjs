@@ -23,7 +23,7 @@ function source(commands) {
     `{ name: "c${c}", description: "x", args: { name: "input" }, options: [${options.join(", ")}], ` +
     `action({ args: [input], options }) { console.log(input, options.get("--o1")); } }`;
   const group = (g) =>
-    `{ name: "g${g}", description: "x", requiresSubcommand: true, subcommands: [${range(20).map(command).join(",\n")}] }`;
+    `{ name: "g${g}", description: "x", subcommands: [${range(20).map(command).join(",\n")}] }`;
   return `import { spec } from "../../../src/index.ts";\nexport default spec({ name: "big", subcommands: [\n${range(
     commands / 20,
   )

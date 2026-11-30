@@ -83,7 +83,7 @@ const clo4Command = (g: number, c: number, options: number): string =>
 
 /** The properties a @clo4/cli group has besides its name and description. */
 const clo4GroupRest = (g: number, { commands, options }: LargeShape): string =>
-  `requiresSubcommand: true, subcommands: [
+  `subcommands: [
 ${range(commands)
   .map((c) => clo4Command(g, c, options))
   .join("\n")}

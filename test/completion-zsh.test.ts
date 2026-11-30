@@ -107,7 +107,7 @@ function drive(
 }
 
 zsh("static Zsh completion preserves command scope, option uses, argument slots and directives", async () => {
-  const help: Subcommand = { name: ["help", "h"], isPersistent: true, args: { suggestions: ["topic"] } };
+  const help: Subcommand = { name: ["help", "h"], args: { suggestions: ["topic"] } };
   const spec: Spec = {
     name: "native-zsh",
     options: [
@@ -135,7 +135,7 @@ zsh("static Zsh completion preserves command scope, option uses, argument slots 
       {
         name: "literal",
         parserDirectives: { flagsArePosixNoncompliant: true, optionArgSeparators: ":" },
-        options: [{ name: ["mode", "/mode", "-long"], args: { suggestions: ["auto"] } }, { name: "flag" }],
+        options: [{ name: ["-mode", "-long"], args: { suggestions: ["auto"] } }, { name: "-flag" }],
         args: { suggestions: ["argument"] },
       },
       {
@@ -174,8 +174,8 @@ zsh("static Zsh completion preserves command scope, option uses, argument slots 
     [["--", "build"], ""],
     [[], "--joined=p"],
     [["literal"], ""],
-    [["literal", "mode"], ""],
-    [["literal"], "/mode:a"],
+    [["literal", "-mode"], ""],
+    [["literal"], "-mode:a"],
     [["ordered", "argument"], "--"],
   ]);
   expect(existsSync(marker)).toBe(false);
@@ -185,7 +185,7 @@ zsh(
   "generated specs match in-process completion for all static candidates",
   async () => {
     for (let seed = 1; seed <= Number(process.env.ZSH_CASES ?? 100); seed++) {
-      const generated = generator(seed, { persistentSubcommands: true, hiddenSubcommands: true, help: true });
+      const generated = generator(seed, { hiddenSubcommands: true, help: true, shared8: true });
       const spec = generated.spec();
       let argNumber = 0;
       const enrich = (command: Subcommand) => {

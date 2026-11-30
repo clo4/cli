@@ -2,7 +2,7 @@ import { expect } from "vitest";
 
 import { run as runAndSetExitCode } from "../src/run.js";
 import { testSpec } from "../src/testing.js";
-import type { Spec, Subcommand } from "../src/types.js";
+import type { OptionArgs, Spec, Subcommand } from "../src/types.js";
 import { host } from "../src/host.js";
 import { analyze } from "../src/analyze.js";
 import type { Token } from "../src/parse.js";
@@ -102,4 +102,31 @@ export function run(spec: Spec, argv: readonly string[]): Promise<number> {
 /** The token the parser reads `word` as when it comes after `before`. */
 export async function readToken(spec: Spec, before: readonly string[], word: string): Promise<Token> {
   return (await analyze(spec, [...before, word])).tokens.at(-1)!;
+}
+
+/**
+ * The options an action can read, as a map from each name to its values: every
+ * name of each option that can be used at the selected command, and that
+ * `has` says was used. It's what the escape hatch `options.options` held
+ * before 8.0, for a spec where a name means one option.
+ */
+export function usedOptions(result: {
+  path: readonly (Spec | Subcommand)[];
+  options: OptionArgs<unknown>;
+}): Map<string, unknown[]> {
+  const map = new Map<string, unknown[]>();
+  const last = result.path.length - 1;
+  result.path.forEach((command, depth) => {
+    for (const option of command.options ?? []) {
+      if (depth !== last && !option.isPersistent) {
+        continue;
+      }
+      for (const name of [option.name].flat()) {
+        if (result.options.has(name)) {
+          map.set(name, result.options.all(name));
+        }
+      }
+    }
+  });
+  return map;
 }

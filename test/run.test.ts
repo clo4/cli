@@ -63,8 +63,7 @@ test("run: the action gets the options parse returns", async () => {
   };
   await expect(run(spec, ["-vv"])).resolves.toBe(0);
   const parsed = (await parse(["-vv"], spec)).options;
-  expect(Object.keys(received!)).toEqual(["options", "has", "get", "all", "count"]);
-  expect(received!.options).toEqual(parsed.options);
+  expect(Object.keys(received!)).toEqual(["has", "get", "all", "count"]);
   for (const name of ["--port", "-v"]) {
     const ask = (o: ActionInit<unknown>["options"]) => [o.has(name), o.get(name), o.all(name), o.count(name)];
     expect(ask(received!)).toEqual(ask(parsed));
@@ -249,72 +248,6 @@ test("run: helpCommand stops at an argument and reports an unknown command", asy
   expect(unknown.stderr).toMatch(/Usage:\n {2}demo remote\n/);
 });
 
-test("run: a persistent helpCommand works from any command", async () => {
-  const c: Subcommand = { name: "c", description: "the c command", args: { name: "file" }, action: () => {} };
-  const spec: Spec = {
-    name: "demo",
-    subcommands: [
-      { name: "a", subcommands: [{ name: "b", subcommands: [c] }] },
-      { ...helpCommand, isPersistent: true },
-    ],
-  };
-
-  const before = await captureConsole(() => run(spec, ["help", "a", "b", "c"]));
-  const after = await captureConsole(() => run(spec, ["a", "b", "c", "help"]));
-  const middle = await captureConsole(() => run(spec, ["a", "help", "b", "c"]));
-  expect(before.code).toBe(0);
-  expect(before.stdout).toMatch(/the c command/);
-  expect(after).toEqual(before);
-  expect(middle).toEqual(before);
-
-  // A name that leads back to `help` is the same as ending the names there.
-  expect(await captureConsole(() => run(spec, ["help", "a", "b", "c", "help"]))).toEqual(before);
-  expect(await captureConsole(() => run(spec, ["help", "a", "help", "b"]))).toEqual(
-    await captureConsole(() => run(spec, ["help", "a"])),
-  );
-});
-
-test("run: helpCommand follows a persistent subcommand like the parser does", async () => {
-  const ran: string[] = [];
-  const spec: Spec = {
-    name: "demo",
-    subcommands: [
-      {
-        name: "status",
-        description: "show the status",
-        isPersistent: true,
-        action: () => void ran.push("status"),
-      },
-      { name: "leaf", description: "a leaf", action: () => {} },
-      helpCommand,
-    ],
-  };
-  await captureConsole(() => run(spec, ["leaf", "status"]));
-  expect(ran).toEqual(["status"]);
-
-  const help = await captureConsole(() => run(spec, ["help", "leaf", "status"]));
-  expect(help.code).toBe(0);
-  expect(help.stdout).toMatch(/show the status/);
-  expect(help.stdout).toMatch(/Usage:\n {2}demo leaf status\n/);
-});
-
-test("run: helpCommand reports an unknown command where only an inherited one can go", async () => {
-  const spec: Spec = {
-    name: "demo",
-    subcommands: [
-      { name: "status", isPersistent: true, action: () => {} },
-      { name: "group", requiresSubcommand: true },
-      helpCommand,
-    ],
-  };
-  const parsed = await captureConsole(() => run(spec, ["group", "stat"]));
-  const help = await captureConsole(() => run(spec, ["help", "group", "stat"]));
-  expect(help.code).toBe(1);
-  expect(help.stderr).toMatch(/^Error: Unknown command 'stat'/);
-  expect(help.stderr).toMatch(/Did you mean 'status'/);
-  expect(help.stderr).toBe(parsed.stderr);
-});
-
 test("run: helpCommand isn't persistent", async () => {
   const seen: string[][] = [];
   const spec: Spec = {
@@ -328,42 +261,9 @@ test("run: helpCommand isn't persistent", async () => {
   expect(seen).toEqual([["help"]]);
 });
 
-test("run: an inherited subcommand gives way to arguments and own subcommands", async () => {
-  const seen: string[][] = [];
-  const spec: Spec = {
-    name: "demo",
-    parserDirectives: { subcommandsMatchUniquePrefix: true },
-    subcommands: [
-      {
-        name: "open",
-        description: "open files",
-        args: { name: "file", isVariadic: true },
-        action: ({ args }) => void seen.push(args),
-      },
-      { name: "group", subcommands: [{ name: "help", action: () => void seen.push(["own help"]) }] },
-      { ...helpCommand, isPersistent: true },
-    ],
-  };
-
-  // After an argument, and after `--`, "help" is an argument.
-  await captureConsole(() => run(spec, ["open", "x", "help"]));
-  await captureConsole(() => run(spec, ["open", "--", "help"]));
-  // An inherited command only matches its exact name.
-  await captureConsole(() => run(spec, ["open", "he"]));
-  // A command's own subcommand wins the name.
-  await captureConsole(() => run(spec, ["group", "help"]));
-  expect(seen).toEqual([["x", "help"], ["help"], ["he"], ["own help"]]);
-
-  const help = await captureConsole(() => run(spec, ["open", "help"]));
-  expect(help.stdout).toMatch(/open files/);
-  // Help only lists an inherited command under the command that defines it.
-  expect(help.stdout).not.toMatch(/Commands:/);
-});
-
 test("run: ambiguous unique-prefix command reports the candidates", async () => {
   const spec: Spec = {
     name: "demo",
-    requiresSubcommand: true,
     parserDirectives: { subcommandsMatchUniquePrefix: true },
     subcommands: [
       { name: "start", action: () => {} },
@@ -379,7 +279,6 @@ test("run: ambiguous unique-prefix command reports the candidates", async () => 
 test("run: a command that matches no prefix is unknown in prefix mode", async () => {
   const spec: Spec = {
     name: "demo",
-    requiresSubcommand: true,
     parserDirectives: { subcommandsMatchUniquePrefix: true },
     subcommands: [
       { name: "start", action: () => {} },
@@ -395,14 +294,11 @@ test("run: a command that matches no prefix is unknown in prefix mode", async ()
 test("run: an empty command is reported as empty", async () => {
   const spec: Spec = {
     name: "demo",
-    requiresSubcommand: true,
     subcommands: [{ name: "start", action: () => {} }],
   };
   const result = await captureConsole(() => run(spec, [""]));
   expect(result.code).toBe(1);
-  expect(result.stderr).toMatch(
-    /^Error: Expected a command, but the value was empty\n\nUsage:\n {2}demo <command>/,
-  );
+  expect(result.stderr).toMatch(/^Error: Expected a command, but the value was empty\n\nUsage:\n {2}demo\n/);
 });
 
 test("run: an unknown option in a subcommand shows that subcommand's help", async () => {
@@ -440,7 +336,6 @@ test("run: a hidden command doesn't make a prefix ambiguous", async () => {
   let ran = "";
   const spec: Spec = {
     name: "demo",
-    requiresSubcommand: true,
     parserDirectives: { subcommandsMatchUniquePrefix: true },
     subcommands: [
       { name: "build", action: () => void (ran = "build") },
@@ -455,7 +350,7 @@ test("run: a hidden command doesn't make a prefix ambiguous", async () => {
 test("run: a command's name after '--' is an argument, so it isn't ambiguous", async () => {
   const spec: Spec = {
     name: "demo",
-    requiresSubcommand: true,
+    args: { name: "file", isOptional: true },
     parserDirectives: { subcommandsMatchUniquePrefix: true },
     subcommands: [
       { name: "build", action: () => {} },
@@ -463,7 +358,7 @@ test("run: a command's name after '--' is an argument, so it isn't ambiguous", a
     ],
   };
   for (const command of ["build", "bui"]) {
-    const result = await captureConsole(() => run(spec, ["--", command]));
+    const result = await captureConsole(() => run(spec, ["--", command, command]));
     expect(result.code).toBe(1);
     expect(result.stderr).toMatch(new RegExp(`^Error: Too many arguments, "${command}" was unexpected`));
   }

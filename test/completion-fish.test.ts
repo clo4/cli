@@ -78,7 +78,6 @@ fish(
   async () => {
     const persistent: Subcommand = {
       name: ["help", "h"],
-      isPersistent: true,
       args: { suggestions: ["topic"] },
     };
     const spec: Spec = {
@@ -176,14 +175,13 @@ fish(
           isPersistent: true,
         },
         { name: "--equals", requiresSeparator: "=", args: { suggestions: ["yes"] } },
-        { name: "-", args: { suggestions: ["5", "10"] } },
       ],
       subcommands: [
         { name: ["build", "b"], options: [{ name: "--local" }], subcommands: [{ name: "nested" }] },
         {
           name: "literal",
           parserDirectives: { flagsArePosixNoncompliant: true, optionArgSeparators: "=" },
-          options: [{ name: ["mode", "/mode", "-long"], args: { suggestions: ["auto"] } }, { name: "flag" }],
+          options: [{ name: ["-mode", "-long"], args: { suggestions: ["auto"] } }, { name: "-flag" }],
           args: { suggestions: ["arg"] },
         },
         {
@@ -210,7 +208,6 @@ fish(
       [[], "-mf"],
       [[], "-amf"],
       [[], "-abm:f"],
-      [[], "-5"],
       [[], "-"],
       [["-ab"], "-"],
       [["-amfast"], ""],
@@ -219,9 +216,9 @@ fish(
       [["bu", "nes"], "--"],
       [["literal"], ""],
       [["literal"], "m"],
-      [["literal", "mode"], ""],
+      [["literal", "-mode"], ""],
       [["literal"], "mode=a"],
-      [["literal"], "/mode=a"],
+      [["literal"], "-mode=a"],
       [["literal", "something"], ""],
       [["ordered", "arg"], "--"],
       [["ordered", "arg", "--"], ""],
@@ -353,7 +350,7 @@ fish(
   "generated specs and partial lines agree with the in-process completer",
   async () => {
     for (let seed = 1; seed <= Number(process.env.FISH_CASES ?? 60); seed++) {
-      const generated = generator(seed, { persistentSubcommands: true, hiddenSubcommands: true, help: true });
+      const generated = generator(seed, { hiddenSubcommands: true, help: true, shared8: true });
       const spec = generated.spec();
       let argNumber = 0;
       const enrich = (command: Subcommand) => {
@@ -394,16 +391,15 @@ fish("reused specs, partial alias shadowing, and exclusions keep the parser's op
   const parent = {
     name: ["-s", "--scope"] as const,
     isPersistent: true as const,
-    ref: "parent",
     args: { suggestions: ["parent-value"] },
   };
   const shared = { name: ["-v", "--verbose"] as const, isRepeatable: 2 };
-  const help: Subcommand = { name: ["help", "h"], isPersistent: true, args: { suggestions: ["topic"] } };
+  const help: Subcommand = { name: ["help", "h"], args: { suggestions: ["topic"] } };
   const child: Subcommand = {
     name: "child",
     args: { suggestions: ["argument"] },
     options: [
-      { name: "--scope", ref: "child", args: { suggestions: ["child-value"] } },
+      { name: "--scope", args: { suggestions: ["child-value"] } },
       { ...shared, name: ["--verbose", "-v"] },
     ],
     subcommands: [help],

@@ -34,7 +34,6 @@ export const spec = CLI.spec({
     {
       name: "remote",
       description: "Manage remotes.",
-      requiresSubcommand: true,
       subcommands: [
         {
           name: "add",
@@ -69,7 +68,6 @@ export const spec = CLI.spec({
     {
       name: "config",
       description: "Manage configuration.",
-      requiresSubcommand: true,
       subcommands: [
         {
           name: "set",

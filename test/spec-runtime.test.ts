@@ -82,7 +82,6 @@ test("positional arguments arrive in the shape their type promises", async () =>
       },
       {
         name: "group",
-        requiresSubcommand: true,
         action({ args }) {
           hasLength(args, 0);
           ran++;
@@ -112,7 +111,6 @@ test("positional arguments arrive in the shape their type promises", async () =>
       ["rest", "x"],
       ["rest", "x", "y", "z"],
       ["group"],
-      ["group", "--"],
       ["none"],
     ],
     () => ran,
@@ -163,30 +161,6 @@ test("option values arrive the way get and all promise", async () => {
       ["--level", "3", "build", ...required, "--tag", "a", "--tag", "b"],
       ["build", "--level", "3", ...required],
     ],
-    () => ran,
-  );
-});
-
-test("an option that shares a name is read by its ref the way its type promises", async () => {
-  let ran = 0;
-  const spec = CLI.spec({
-    name: "cli",
-    options: [{ name: ["-v", "--verbose"], isPersistent: true, isRepeatable: true, ref: "verbose" }],
-    subcommands: [
-      {
-        name: "sub",
-        options: [{ name: ["-v", "--version"], ref: "version", args: { name: "v", default: "1" } }],
-        action({ options }) {
-          isString(options.get("version"));
-          hasLength(options.all("version"), 1);
-          ran++;
-        },
-      },
-    ],
-  });
-  await runs(
-    spec,
-    [["sub"], ["--verbose", "sub"], ["sub", "-v", "2"], ["--verbose", "--verbose", "sub", "--version", "2"]],
     () => ran,
   );
 });

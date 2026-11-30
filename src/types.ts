@@ -56,9 +56,6 @@ export type CommandPath = readonly [Spec, ...Subcommand[]];
  * would set it from the variable's type, and compile for any option.
  */
 export interface OptionArgs<Value = string> {
-  /** Escape hatch: the underlying map of option names to values. */
-  readonly options: Map<string, Value[]>;
-
   /**
    * Read all values collected for an option, in order.
    *
@@ -80,12 +77,9 @@ export interface OptionArgs<Value = string> {
   has(name: string): boolean;
 
   /**
-   * Count supplied values. For a repeatable flag, count occurrences instead.
-   * An option supplied without values, like a flag that isn't repeatable,
-   * counts 1.
-   *
-   * An option with multiple arguments can contribute several values per use.
-   * An omitted option returns 0, even when it has defaults.
+   * Count the uses of an option. A use of an option that isn't repeatable
+   * replaces the one before it, so it counts 1 once it's used. An omitted
+   * option counts 0, even when it has defaults.
    */
   count(name: string): number;
 }
@@ -203,29 +197,14 @@ export interface Subcommand {
     optionArgSeparators?: SingleOrArrayOrEmpty<string>;
 
     /**
-     * Accept an unambiguous prefix of a visible local subcommand name.
-     * Hidden and inherited subcommands require exact names. Default: `false`.
+     * Accept an unambiguous prefix of a visible subcommand name. Hidden
+     * subcommands require exact names. Default: `false`.
      */
     subcommandsMatchUniquePrefix?: boolean;
   };
 
   /** Omit this command from help and completion. Its exact names still work. */
   hidden?: true;
-
-  /**
-   * Allow descendant commands to use this command as a subcommand too, like
-   * `{ ...helpCommand, isPersistent: true }`. There it only matches its exact
-   * name, a descendant's own subcommand with the same name wins, and help
-   * doesn't list it. Where a descendant takes positional arguments, its first
-   * argument can't be this command's name without `--` before it.
-   */
-  isPersistent?: true;
-
-  /**
-   * Disallow positional arguments on this command. Omitting a subcommand
-   * still runs this command's action, or prints help when it has no action.
-   */
-  requiresSubcommand?: true;
 
   /**
    * Action to run when this command is selected. A command without an action
@@ -245,7 +224,7 @@ export interface Subcommand {
    * command on the command line returns a promise.
    *
    * A command with a `loadSpec` sets only what its parent reads before then:
-   * its `name`, `description`, `hidden` and `isPersistent`. Those are used
+   * its `name`, `description` and `hidden`. Those are used
    * as they are here. The loaded command has the same name, and the spec
    * checks report one that sets any of the others differently.
    */
@@ -267,25 +246,26 @@ export interface Subcommand {
  * `isRepeatable`, each use replaces the option's previous values.
  */
 export interface Option {
-  /** Name or aliases, including any desired prefix such as `-`, `--`, or `/`. */
+  /**
+   * Name or aliases, with their dashes: `-v` or `--verbose`, or `-name` for a
+   * command whose options are read literally.
+   */
   name: SingleOrArray<string>;
 
   /** Description shown in help. */
   description?: string;
 
   /**
-   * A second key to read this option by in an action, for an option that
-   * shares a name with a different option on a command above or below it.
-   * Reading by that name gives whichever of the two was used last, and
-   * reading by the ref always gives this option. The spec checks require a
-   * ref on both options, and allow one nowhere else.
+   * Arguments this option accepts. The value of an optional argument is
+   * attached to the option's name, so `--color` and `--color=always` both
+   * work, and in `--color always`, `always` is an argument of the command.
    */
-  ref?: string;
-
-  /** Arguments this option accepts. */
   args?: SingleOrArray<Arg>;
 
-  /** Allow this option to be used by descendant subcommands. */
+  /**
+   * Allow this option to be used by descendant subcommands. None of them can
+   * have an option with one of its names.
+   */
   isPersistent?: true;
 
   /** Omit this option from help and completion. Its names still work. */
@@ -301,8 +281,8 @@ export interface Option {
   /**
    * Allow this option to be supplied multiple times. `true` allows any number
    * of uses, and a number is the most uses allowed. An option with arguments
-   * collects the values from every use, in order. Without arguments, each use
-   * adds an empty string, so `count()` returns the number of uses.
+   * collects the values from every use, in order, and `count()` gives the
+   * number of uses.
    */
   isRepeatable?: true | number;
 

@@ -10,12 +10,11 @@
 import type { Arg, Option, SingleOrArray, Spec, Subcommand } from "./types.js";
 import { argName, maxArgs, minArgs } from "./args.js";
 import { assert, makeArray } from "./util.js";
-import { CommandScope, loadAll, optionKey, stubKeys } from "./scope.js";
-import { writeForm } from "./forms.js";
+import { directivesAt, findOption, inPlaceOf, optionsAt, stubKeys, tokenReader } from "./parse.js";
+import type { Directives, Token } from "./parse.js";
+import { formsOf, writeForm } from "./forms.js";
 import type { OptionForm } from "./forms.js";
 import { optionToString, shownDescription } from "./help.js";
-import { tokenReader } from "./parse.js";
-import type { Token } from "./parse.js";
 import { describeParser } from "./description.js";
 import { describeRange } from "./schemas.js";
 import { apply, Rejected } from "./values.js";
@@ -29,27 +28,17 @@ interface Definition {
   index: number;
 }
 
-/**
- * One command at the end of one path the parser can enter. Everything a spec
- * check knows about what's in effect there, it asks the command scope.
- */
+/** One command, at the end of the path from the root to it. */
 class CommandVisit {
-  private built: CommandScope | null = null;
   private value: string | null = null;
+  private scope: { local: Option[]; persistent: Option[] } | null = null;
+  private inEffect: Directives | null = null;
 
   constructor(
     /** The commands from the root to this one. */
     readonly path: [Subcommand, ...Subcommand[]],
-    /** The words that enter the path: a name the parser reads as each command after the root. */
+    /** The words that enter the path: the first name of each command after the root. */
     readonly words: string[],
-    /**
-     * Whether every command on the path is one of its parent's own
-     * subcommands. Otherwise the path enters a persistent subcommand from
-     * below the command that defines it, as `cli a help` does.
-     */
-    readonly isDefinition: boolean,
-    /** The visit of the command before this one on the path. */
-    readonly parent: CommandVisit | null,
   ) {}
 
   /** The last command on the path. */
@@ -57,104 +46,66 @@ class CommandVisit {
     return this.path[this.path.length - 1];
   }
 
-  /** The options, subcommands and directives in effect here, built on first use. */
-  get scope(): CommandScope {
-    return (this.built ??= CommandScope.at(this.path));
+  /** The options that can be used here, as the parser groups them. */
+  get options(): { local: Option[]; persistent: Option[] } {
+    return (this.scope ??= optionsAt(this.path));
+  }
+
+  /** The directives in effect here. */
+  get directives(): Directives {
+    return (this.inEffect ??= directivesAt(this.path));
   }
 
   /** A value to write options with here, worked out on first use. See {@link placeholderValue}. */
   get placeholder(): string {
-    return (this.value ??= placeholderValue(this.scope));
+    return (this.value ??= placeholderValue(this));
   }
 
-  /** The path to the command at `depth`, which is the path itself for this command, so a message can tell. */
-  private pathTo(depth: number): Subcommand[] {
-    return depth === this.path.length - 1 ? this.path : this.path.slice(0, depth + 1);
-  }
-
-  /** Where `option`, which is in effect here, is defined. */
+  /** Where `option`, which can be used here, is defined: the nearest command that lists it. */
   definition(option: Option): Definition {
-    const depth = this.scope.definedAt(option);
-    return {
-      option,
-      definedIn: this.pathTo(depth),
-      index: makeArray(this.path[depth].options).indexOf(option),
-    };
+    for (let depth = this.path.length - 1; depth >= 0; depth--) {
+      const index = makeArray(this.path[depth].options).indexOf(option);
+      if (index !== -1) {
+        const definedIn = depth === this.path.length - 1 ? this.path : this.path.slice(0, depth + 1);
+        return { option, definedIn, index };
+      }
+    }
+    throw new Error("The option isn't on the path");
   }
 
   /** This command's options, in definition order. */
   get own(): Definition[] {
     return makeArray(this.command.options).map((option, index) => ({ option, definedIn: this.path, index }));
   }
-
-  /**
-   * Every option that can be on a command line with this command's: the
-   * options of each command on the path, root first, persistent or not. The
-   * parser keeps the values of every option used on a line in one place,
-   * under the option's names and its ref, so these are the options whose
-   * names and refs can meet.
-   */
-  get onLine(): Definition[] {
-    return this.path.flatMap((command, depth) => {
-      const definedIn = this.pathTo(depth);
-      return makeArray(command.options).map((option, index) => ({ option, definedIn, index }));
-    });
-  }
 }
 
-/**
- * The paths the spec checks follow through one spec, walked once for all the
- * checks of a run.
- *
- * The command scope says which subcommands the next word can name at each
- * command, so a path can enter a persistent subcommand from below the command
- * that defines it.
- *
- * The parser can enter more paths than these. A path here has no command
- * twice, and goes through an inherited subcommand at most once, then stays in
- * that subcommand's own commands. So `cli a help` is checked, and `cli a p q`
- * isn't when `a` inherits both `p` and `q`. Without the limit, the paths of a
- * spec with several persistent subcommands multiply. Of 300 random specs with
- * up to 46 commands, the one with the most paths had 44,800 when the only
- * limit was no command twice, and 390 with this one.
- */
+/** Every command in one spec, each at the path to it, walked once for all the checks of a run. */
 class SpecWalk {
-  /** A visit for each path, parents before the commands below them. */
-  private readonly visits: CommandVisit[] = [];
+  /** A visit for each command, parents before the commands below them. */
+  readonly commands: readonly CommandVisit[];
   private uses: readonly OptionUse[] | null = null;
   private lists: readonly ArgsAt[] | null = null;
 
   constructor(
-    /** The root command. Every path and scope starts there. */
+    /** The root command. Every path starts there. */
     readonly spec: Subcommand,
     /** What was wrong with the commands that loaded before the walk. See {@link loadProblems}. */
     readonly loadProblems: readonly string[] = [],
   ) {
+    const visits: CommandVisit[] = [];
     const walk = (visit: CommandVisit) => {
-      this.visits.push(visit);
-      const own = makeArray(visit.command.subcommands);
-      for (const { command, names } of visit.scope.subcommands()) {
-        const isOwn = own.includes(command);
-        if ((isOwn || visit.isDefinition) && !visit.path.includes(command)) {
-          const words = [...visit.words, names[0]];
-          walk(new CommandVisit([...visit.path, command], words, visit.isDefinition && isOwn, visit));
+      visits.push(visit);
+      for (const command of makeArray(visit.command.subcommands)) {
+        // A spec that lists a command inside itself would never end.
+        if (!visit.path.includes(command)) {
+          walk(
+            new CommandVisit([...visit.path, command], [...visit.words, makeArray(command.name)[0] ?? ""]),
+          );
         }
       }
     };
-    walk(new CommandVisit([spec], [], true, null));
-  }
-
-  /** Each path. A check of what the parser does at a command reads these. */
-  get paths(): readonly CommandVisit[] {
-    return this.visits;
-  }
-
-  /**
-   * Each command in the spec, at the path that defines it, parents before
-   * their subcommands. A check of how a command is written reads these.
-   */
-  get commands(): readonly CommandVisit[] {
-    return this.visits.filter((visit) => visit.isDefinition);
+    walk(new CommandVisit([spec], []));
+    this.commands = visits;
   }
 
   /**
@@ -180,40 +131,70 @@ class SpecWalk {
   }
 
   /**
-   * Each option at the end of each path it can be used on: the options the
-   * command scope has in effect there, local ones first. A check that is
-   * about how the option is written skips the uses that aren't
-   * `isDefinedHere`. A check that depends on the scope sees the option the
-   * way the parser does at each command. Built on first use, like
-   * {@link argLists}.
+   * Each option at each command it can be used in, local ones first. A check
+   * of how the option is written skips the uses that aren't `isDefinedHere`.
+   * A check that depends on where it's used sees the option the way the
+   * parser does at each command. Built on first use, like {@link argLists}.
    */
   get optionUses(): readonly OptionUse[] {
     if (this.uses) {
       return this.uses;
     }
     const uses: OptionUse[] = [];
-    for (const visit of this.visits) {
-      const { path, scope } = visit;
-      const { local, persistent } = scope.live();
-      const forms = new Map([...local, ...persistent].map((live) => [live.option, live.forms]));
+    for (const visit of this.commands) {
+      const { path, options, directives } = visit;
       // A command can list an option that a command above it lists too. It's
       // one option there, so it's one use.
-      for (const option of new Set([...scope.local, ...scope.persistent])) {
+      for (const option of new Set([...options.local, ...options.persistent])) {
         const { definedIn, index } = visit.definition(option);
-        const where = describeOption(definedIn, index, path);
         uses.push({
           option,
           visit,
           path,
-          scope,
-          forms: forms.get(option) ?? [],
-          isDefinedHere: visit.isDefinition && definedIn === path,
-          where,
+          forms: formsOf(option, directives, (name) => findOption(path, name) === option),
+          isDefinedHere: definedIn === path,
+          where: describeOption(definedIn, index, path),
         });
       }
     }
     return (this.uses = uses);
   }
+}
+
+/**
+ * `command` with every command below it loaded, so the spec checks see the
+ * whole CLI. It's a copy wherever a command below has a `loadSpec`, and the
+ * spec it was given stays as it was. `each` is given the path to each command
+ * with a `loadSpec` and the command that gave.
+ */
+async function loadAll<C extends Subcommand>(
+  command: C,
+  each: (path: Subcommand[], loaded: Subcommand) => void,
+  path: Subcommand[] = [command],
+): Promise<C> {
+  const subcommands = command.subcommands;
+  if (!subcommands) {
+    return command;
+  }
+  let changed = false;
+  const all: Subcommand[] = [];
+  for (const subcommand of subcommands) {
+    let whole = subcommand;
+    if (subcommand.loadSpec !== undefined) {
+      const loaded = await subcommand.loadSpec();
+      each([...path, subcommand], loaded);
+      whole = inPlaceOf(subcommand, loaded);
+    }
+    const below = await loadAll(whole, each, [...path, whole]);
+    changed ||= below !== subcommand;
+    all.push(below);
+  }
+  return changed ? { ...command, subcommands: all as unknown as C["subcommands"] } : command;
+}
+
+/** The names of `option`, in any order, as one key. Options with the same key are copies of each other. */
+function namesKey(option: Option): string {
+  return makeArray(option.name).sort().join("\0");
 }
 
 /** `command` and every command below it in the spec, parents first. */
@@ -252,22 +233,14 @@ function namedArrayToString(...parts: { name: SingleOrArray<string> }[]) {
   return `\`${names.join(" ")}\``;
 }
 
-/**
- * Name the last command on `path` in a message, with its index among its
- * siblings, or the command it's inherited in if the one before it doesn't
- * define it.
- */
+/** Name the last command on `path` in a message, with its index among its siblings. */
 function describeCommand(path: readonly Subcommand[]): string {
   const command = path[path.length - 1];
   const parent = path[path.length - 2];
   if (!parent) {
     return `Command ${namedArrayToString(command)}`;
   }
-  const index = makeArray(parent.subcommands).indexOf(command);
-  if (index === -1) {
-    return `In ${namedArrayToString(...path.slice(0, -1))}, persistent subcommand ${namedArrayToString(command)}`;
-  }
-  return `Subcommand ${namedArrayToString(...path)} (index ${index})`;
+  return `Subcommand ${namedArrayToString(...path)} (index ${makeArray(parent.subcommands).indexOf(command)})`;
 }
 
 /**
@@ -298,17 +271,9 @@ interface OptionUse {
   visit: CommandVisit;
   /** The commands from the root to the one the option is used in. */
   path: Subcommand[];
-  /** The options and directives in effect there. */
-  scope: CommandScope;
-  /**
-   * How each of its names is written there. A name that another option
-   * shadows is that option's, so it isn't one of these.
-   */
+  /** How each of its names that still refers to it there is written. */
   forms: readonly OptionForm[];
-  /**
-   * Whether this use is the option's definition: the command it's used in
-   * defines it, at the path that defines the command.
-   */
+  /** Whether this use is the option's definition: the command it's used in defines it. */
   isDefinedHere: boolean;
   /** Names the option at the start of a message. See {@link describeOption}. */
   where: string;
@@ -347,17 +312,18 @@ function readsAs(token: Token, option: Option): boolean {
 }
 
 /**
- * A value for writing options with at the command `scope` is for. No name
- * there starts with it, or with it after '-' or '+', so the parser can only
- * read it as a value.
+ * A value for writing options with at the command `visit` is for. No name
+ * there starts with it, or with it after '-', so the parser can only read it
+ * as a value.
  */
-function placeholderValue(scope: CommandScope): string {
+function placeholderValue(visit: CommandVisit): string {
+  const { local, persistent } = visit.options;
   const names = [
-    ...[...scope.local, ...scope.persistent].flatMap((option) => makeArray(option.name)),
-    ...scope.subcommands().flatMap((subcommand) => subcommand.names),
+    ...[...local, ...persistent].flatMap((option) => makeArray(option.name)),
+    ...makeArray(visit.command.subcommands).flatMap((subcommand) => makeArray(subcommand.name)),
   ];
   for (const value of "0123456789abcdefghijklmnopqrstuvwxyz") {
-    const starts = [value, `-${value}`, `+${value}`];
+    const starts = [value, `-${value}`];
     if (!names.some((name) => starts.some((start) => name.startsWith(start)))) {
       return value;
     }
@@ -381,7 +347,7 @@ function everyValue(option: Option, value: string): string[] {
  */
 async function assertOptionFormsReadBack(walk: SpecWalk): Promise<void> {
   const root = walk.spec as Spec;
-  for (const { option, where, scope, forms, path, visit } of walk.optionUses) {
+  for (const { option, where, forms, path, visit } of walk.optionUses) {
     const before = visit.words;
     const values = everyValue(option, visit.placeholder);
     for (const form of forms) {
@@ -393,20 +359,18 @@ async function assertOptionFormsReadBack(walk: SpecWalk): Promise<void> {
       // A name joined to its value by a separator is a word by itself too.
       const name = form.join ? await reader.peek(form.name) : null;
       const first = await reader.read(words[0]);
-      // A name joined to its value with nothing between isn't a word by itself.
-      if (form.join !== "") {
-        // Without a join, the first word is the name.
-        const token = name ?? first;
-        assert(
-          readsAs(token, option),
-          `${where} has the name '${form.name}', but the parser reads it as ${describeToken(token, path)}`,
-        );
-      }
+      // Without a join, the first word is the name.
+      const token = name ?? first;
+      assert(
+        readsAs(token, option),
+        `${where} has the name '${form.name}', but the parser reads it as ${describeToken(token, path)}`,
+      );
       const written = `${where} is written '${optionToString(option, [form])}'`;
       if (form.join) {
+        const separators = visit.directives.optionArgSeparators;
         assert(
-          scope.directives.optionArgSeparators.includes(form.join),
-          `${written}, but '${form.join}' isn't one of the option arg separators there (${scope.directives.optionArgSeparators.map((separator) => `'${separator}'`).join(", ") || "none"}). Add it to \`parserDirectives.optionArgSeparators\`.`,
+          separators.includes(form.join),
+          `${written}, but '${form.join}' isn't one of the option arg separators there (${separators.map((separator) => `'${separator}'`).join(", ") || "none"}). Add it to \`parserDirectives.optionArgSeparators\`.`,
         );
       }
       if (form.join !== null) {
@@ -576,23 +540,6 @@ const specChecks: readonly SpecCheck[] = [
   },
   {
     /*
-     * A command that requires a subcommand takes no arguments, so its `args`
-     * are never read. The parser doesn't check this on each run, so a spec
-     * check does once.
-     */
-    sentence: "A command that requires a subcommand has no arguments",
-    name: "assertCommandsRequiringSubcommandsHaveNoArguments",
-    check(walk) {
-      for (const { command, path } of walk.commands) {
-        assert(
-          !(command.requiresSubcommand && command.args),
-          `${describeCommand(path)} requires a subcommand, so it takes no arguments, but it has \`args\`. Remove them, or remove \`requiresSubcommand\`.`,
-        );
-      }
-    },
-  },
-  {
-    /*
      * A positional argument with a default must be optional. A required option
      * argument's default is only used when the option is left out, so every
      * argument before it needs a default too, and the option can't be required.
@@ -734,41 +681,31 @@ const specChecks: readonly SpecCheck[] = [
   },
   {
     /*
-     * A subcommand's option that takes a name of a persistent option hides
-     * that name of the inherited one, and the two then store their values
-     * under the same name. With a ref on each, an action can still read
-     * either one.
+     * A persistent option keeps its names in every command below the one that
+     * defines it, so a name means one option wherever it can be used, and an
+     * action reads it by that name. A subcommand that lists the same option
+     * again would make it two options there.
      */
-    sentence: "An option that shadows a persistent option has a ref, and so does the option it shadows",
-    name: "assertShadowingOptionsHaveRefs",
+    sentence: "No option below a persistent option has one of its names",
+    name: "assertPersistentOptionNamesAreNotReused",
     check(walk) {
-      for (const { path, own, parent } of walk.paths) {
-        // The persistent options of the commands above, which this command's
-        // options take names from.
-        const inherited = parent?.scope.persistent ?? [];
+      for (const { path, own } of walk.commands) {
+        const above = path.length > 1 ? optionsAt(path.slice(0, -1)).persistent : [];
         for (const { option, index } of own) {
           for (const name of makeArray(option.name)) {
-            const shadowedOption = inherited
-              .filter((persistent) => makeArray(persistent.name).includes(name))
-              .at(-1);
-            if (!shadowedOption) {
+            const taken = above.find((persistent) => makeArray(persistent.name).includes(name));
+            if (taken === undefined) {
               continue;
             }
-            const shadowed = parent!.definition(shadowedOption);
             const where = describeOption(path, index);
-            const other = describeOption(shadowed.definedIn, shadowed.index);
-            // The same object can't have a ref for each place, and needs none.
+            const other = namedArrayToString(...path.slice(0, -1), taken);
             assert(
-              shadowedOption !== option,
-              `${where} is a persistent option that ${namedArrayToString(...path)} already inherits, ${other}. Remove it from ${namedArrayToString(...path)}.`,
+              taken !== option,
+              `${where} is a persistent option that ${namedArrayToString(...path)} already has from above, ${other}. Remove it from ${namedArrayToString(...path)}.`,
             );
             assert(
-              option.ref !== undefined,
-              `${where} shadows the name ${repr(name)} of a persistent option, ${other}. Give it a \`ref\` so an action can read it.`,
-            );
-            assert(
-              shadowedOption.ref !== undefined,
-              `${other} has its name ${repr(name)} shadowed by ${where}. Give it a \`ref\` so an action can read it.`,
+              false,
+              `${where} has the name ${repr(name)} of a persistent option above it, ${other}. Give one of them another name.`,
             );
           }
         }
@@ -777,148 +714,22 @@ const specChecks: readonly SpecCheck[] = [
   },
   {
     /*
-     * When a subcommand's option and a different option on a parent share a
-     * name, each of them needs a name of its own.
-     *
-     * Parsed values are looked up by name, and an option sets every one of its
-     * names when it's used. If every name of the parent's option is also the
-     * subcommand's, using the subcommand's option replaces the parent's value,
-     * so it can't be read. If every name of the subcommand's option is also the
-     * parent's, its names hold the parent's value when it isn't used, so it
-     * can't tell whether it was. Options with the same names are fine when
-     * they're identical, such as an option kept in a constant, because the
-     * parser treats them as one option.
-     *
-     * Two options that each have a ref are fine too, because each is read by
-     * its ref.
-     *
-     * This skips persistent parent options. The check that shadowing options
-     * have refs covers those.
+     * The value of an optional argument is attached to the option's name, so
+     * an argument after it could never be given.
      */
-    sentence: "Different options on a subcommand and its parents have different names",
-    name: "assertOptionsHaveDifferentNamesFromParents",
+    sentence: "An option's optional argument is its last, and only a variadic one follows another",
+    name: "assertOptionalOptionArgumentsStandAlone",
     check(walk) {
-      for (const { path, own, onLine } of walk.paths) {
-        for (const { option, index } of own) {
-          const where = describeOption(path, index);
-          const names = makeArray(option.name);
-          // A parent's non-persistent options aren't in this command's scope,
-          // but they can be on the same command line.
-          for (const { option: parentOption, definedIn } of onLine) {
-            if (
-              definedIn === path ||
-              parentOption.isPersistent ||
-              (parentOption.ref !== undefined && option.ref !== undefined)
-            ) {
-              continue;
-            }
-            const parentNames = makeArray(parentOption.name);
-            const other = namedArrayToString(definedIn[definedIn.length - 1], parentOption);
-            if (optionKey(parentOption) === optionKey(option)) {
-              assert(
-                isSameStructure({ ...parentOption, name: 0 }, { ...option, name: 0 }),
-                `${where} has the same names as a different option, ${other}, so the parent's value can't be read. Add a name that only one of them uses, or give each a \`ref\`.`,
-              );
-              continue;
-            }
-            assert(
-              !parentNames.every((name) => names.includes(name)),
-              `${where} has every name of a different option, ${other}, so the parent's value can't be read. Add a name that only the parent's option uses, or give each a \`ref\`.`,
-            );
-            assert(
-              !names.every((name) => parentNames.includes(name)),
-              `${where} only has names of a different option, ${other}, so it can't tell whether it was used. Add a name that only the subcommand's option uses, or give each a \`ref\`.`,
-            );
-          }
+      for (const { args, option, where } of walk.argLists) {
+        if (option === null) {
+          continue;
         }
-      }
-    },
-  },
-  {
-    /*
-     * Values are stored under an option's names and under its ref, so a ref
-     * that another option on the same command line uses, as a ref or as a
-     * name, would hold that option's values too. Only a command and the
-     * commands above it are on one command line, so options on sibling
-     * commands can have the same ref, as `git -C dir switch -C branch` and
-     * `git -C dir branch -C old new` would.
-     */
-    sentence: "No option a ref can meet on a command line has the same ref, or has it as a name",
-    name: "assertRefsAreUnique",
-    check(walk) {
-      for (const { path, own, onLine } of walk.paths) {
-        const met = onLine.map(({ option, definedIn, index }) => ({
-          option,
-          where: describeOption(definedIn, index),
-        }));
-        for (const { option, index } of own) {
-          const where = describeOption(path, index);
-          const ref = option.ref;
-          assert(ref !== "", `${where} has an empty \`ref\`.`);
-          for (const other of met) {
-            if (other.option === option) {
-              continue;
-            }
-            const names = makeArray(other.option.name);
-            if (ref !== undefined) {
-              assert(
-                !names.includes(ref),
-                `${where} has the ref ${repr(ref)}, which is a name of ${other.where}.`,
-              );
-              assert(
-                other.option.ref !== ref,
-                `${where} has the ref ${repr(ref)}, which ${other.where} has too. Options that can be on one command line need different refs.`,
-              );
-            }
-            const otherRef = other.option.ref;
-            assert(
-              otherRef === undefined || !makeArray(option.name).includes(otherRef),
-              `${where} has the name ${repr(otherRef)}, which is the ref of ${other.where}.`,
-            );
-          }
-          if (ref !== undefined) {
-            assert(
-              !makeArray(option.name).includes(ref),
-              `${where} has the ref ${repr(ref)}, which is one of its own names.`,
-            );
-          }
+        for (const [index, arg] of args.entries()) {
+          assert(
+            !arg.isOptional || arg.isVariadic || args.length === 1,
+            `${where} ${argName(arg, String(index))} is optional, so its value is attached to the option's name, and the option can't take another. Make it the option's only argument.`,
+          );
         }
-      }
-    },
-  },
-  {
-    /*
-     * A ref is only for telling apart two options that share a name. Anywhere
-     * else, the option's name already reads it, and a ref would be a second
-     * way to write the same thing.
-     */
-    sentence: "Only an option that shares a name with an option above or below it has a ref",
-    name: "assertRefsAreNeeded",
-    check(walk) {
-      const sharing = new Set<Option>();
-      const withRef: { option: Option; where: string }[] = [];
-      for (const { path, own, onLine, isDefinition } of walk.paths) {
-        for (const { option, index } of own) {
-          if (option.ref !== undefined && isDefinition) {
-            withRef.push({ option, where: describeOption(path, index) });
-          }
-          const names = makeArray(option.name);
-          for (const { option: other, definedIn } of onLine) {
-            if (
-              definedIn !== path &&
-              other !== option &&
-              makeArray(other.name).some((name) => names.includes(name))
-            ) {
-              sharing.add(option).add(other);
-            }
-          }
-        }
-      }
-      for (const { option, where } of withRef) {
-        assert(
-          sharing.has(option),
-          `${where} has a \`ref\`, but shares no name with an option on a command above or below it. Remove the \`ref\` and read the option by its name.`,
-        );
       }
     },
   },
@@ -942,6 +753,32 @@ const specChecks: readonly SpecCheck[] = [
   },
   {
     /*
+     * The parser only looks a word up as an option when it starts with a
+     * dash, and only looks it up as a subcommand when it doesn't.
+     */
+    sentence: "Option names start with a dash, and subcommand names don't",
+    name: "assertNamesHaveTheirDashes",
+    check(walk) {
+      for (const { option, isDefinedHere, where } of walk.optionUses) {
+        for (const name of isDefinedHere ? makeArray(option.name) : []) {
+          assert(
+            name.length > 1 && name.startsWith("-"),
+            `${where} has the name ${repr(name)}. Option names start with a dash, like '-v' or '--verbose'.`,
+          );
+        }
+      }
+      for (const { command, path } of walk.commands) {
+        for (const name of path.length > 1 ? makeArray(command.name) : []) {
+          assert(
+            !name.startsWith("-"),
+            `${describeCommand(path)} has the name ${repr(name)}, but a word that starts with a dash is an option.`,
+          );
+        }
+      }
+    },
+  },
+  {
+    /*
      * Each name of a subcommand enters that subcommand, and each name of an
      * option uses that option, at every command the option can be used in.
      * Each option is also written the way help shows it, with every value it
@@ -951,14 +788,13 @@ const specChecks: readonly SpecCheck[] = [
     name: "assertNamesReadBack",
     async check(walk) {
       const root = walk.spec as Spec;
-      for (const { path, scope, words: before } of walk.paths) {
+      for (const { path, command, words: before } of walk.commands) {
         const reader = tokenReader(root);
         for (const word of before) {
           await reader.read(word);
         }
-        // An inherited subcommand is checked by the names that still refer to it.
-        for (const { command: subcommand, names } of scope.subcommands()) {
-          for (const name of names) {
+        for (const subcommand of makeArray(command.subcommands)) {
+          for (const name of makeArray(subcommand.name)) {
             const token = await reader.peek(name);
             if (token.kind === "subcommand" && token.command === subcommand) {
               continue;
@@ -1076,16 +912,14 @@ const specChecks: readonly SpecCheck[] = [
         if (!command.subcommands) {
           continue;
         }
-        // This command's options that every command below it defines too. An
-        // option with a ref is a different option from the ones that share its
-        // names, so it isn't one a subcommand copied.
-        let common = makeArray(command.options).filter((option) => option.ref === undefined);
+        // This command's options that every command below it defines too.
+        let common = makeArray(command.options);
         for (const below of commandsFrom(command)) {
-          const keys = makeArray(below.options).map(optionKey);
-          common = common.filter((option) => keys.includes(optionKey(option)));
+          const keys = makeArray(below.options).map(namesKey);
+          common = common.filter((option) => keys.includes(namesKey(option)));
         }
         for (const option of common) {
-          const key = optionKey(option);
+          const key = namesKey(option);
           if (!failures.some(([failed]) => failed === key)) {
             failures.push([key, namedArrayToString(...path, option)]);
           }
@@ -1104,16 +938,16 @@ ${failures.map(([, line]) => " * " + line).join("\n")}
     sentence: "References to other options by name are valid",
     name: "assertOptionNameReferencesExist",
     check(walk) {
-      for (const { option, where, scope } of walk.optionUses) {
+      for (const { option, where, path } of walk.optionUses) {
         for (const name of makeArray(option.dependsOn)) {
           assert(
-            scope.resolve(name) !== null,
+            findOption(path, name) !== null,
             `${where} depends on an option named ${repr(name)}, which doesn't exist in its scope`,
           );
         }
         for (const name of makeArray(option.exclusiveOn)) {
           assert(
-            scope.resolve(name) !== null,
+            findOption(path, name) !== null,
             `${where} is exclusive on an option named ${repr(name)}, which doesn't exist in its scope`,
           );
         }
@@ -1125,10 +959,10 @@ ${failures.map(([, line]) => " * " + line).join("\n")}
     name: "assertPrefixMatchCommandsHaveNoArguments",
     skippedBy: "allowMatchingSubcommandPrefixAndArgs",
     check(walk) {
-      for (const { command, path, scope } of walk.paths) {
-        // The scope is at this command, so this is the setting that decides how
-        // its own subcommands are matched.
-        if (!scope.directives.subcommandsMatchUniquePrefix) {
+      for (const { command, path, directives } of walk.commands) {
+        // These are the directives at this command, so this is the setting
+        // that decides how its own subcommands are matched.
+        if (!directives.subcommandsMatchUniquePrefix) {
           continue;
         }
 
@@ -1171,8 +1005,6 @@ ${failures.map(([, line]) => " * " + line).join("\n")}
  * Call the returned function from a test and await or return its promise.
  * It loads every command, including commands behind `loadSpec`, and checks
  * names, argument order, defaults, option relationships and references.
- * Persistent subcommands are also checked where descendants inherit them.
- * Paths entering multiple inherited subcommands in succession are not checked.
  *
  * @param spec - The root command to validate. Import it without running the CLI.
  * @param options - Validation relaxations and step naming.

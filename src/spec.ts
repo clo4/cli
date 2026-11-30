@@ -75,14 +75,12 @@ type Positionals<A, Defaults extends boolean = true> = A extends readonly [infer
     ? []
     : Out<Element<A>>[];
 
-/** The `args` of the action of command `Y`. A command that requires a subcommand takes none. */
-type ArgsOf<Y> = Y extends { requiresSubcommand: true }
-  ? []
-  : Y extends { args: infer A }
-    ? [Unsure<Element<A>>] extends [never]
-      ? Positionals<AsArray<A>>
-      : Out<Element<A>>[]
-    : [];
+/** The `args` of the action of command `Y`. */
+type ArgsOf<Y> = Y extends { args: infer A }
+  ? [Unsure<Element<A>>] extends [never]
+    ? Positionals<AsArray<A>>
+    : Out<Element<A>>[]
+  : [];
 
 /** The options command `Y` defines, as a union. */
 type OptionsOf<Y> = Y extends { options: infer O } ? Element<O> : never;
@@ -105,17 +103,14 @@ type Persistent<O> = O extends { isPersistent: true }
 type NamesOf<O> = O extends { name: infer N } ? (N extends readonly string[] ? N[number] : N) : never;
 
 /**
- * What the options in `O` can be read by: their names, and the ref of each
- * one that has one.
+ * What the options in `O` can be read by: their names.
  *
  * This and the other types an editor shows are written as conditional types.
  * TypeScript shows the result of a conditional type, and shows any other
  * alias by its name and arguments, which here would be every option's
  * definition.
  */
-type KeysOf<O> = O extends unknown
-  ? NamesOf<O> | (O extends { ref: infer R extends string } ? R : never)
-  : never;
+type KeysOf<O> = O extends unknown ? NamesOf<O> : never;
 
 /** `N` without `string`, which is the name of an option whose names aren't written out in the spec. */
 type Written<N> = N extends unknown ? (string extends N ? never : N) : never;
@@ -128,13 +123,13 @@ type Written<N> = N extends unknown ? (string extends N ? never : N) : never;
  */
 type OneOf<N> = string extends N ? Written<N> | (string & {}) : N;
 
-/** A name or ref to read an option in `O` by. */
+/** A name to read an option in `O` by. */
 type Name<O> = OneOf<KeysOf<O>>;
 
 /** The options in `O` that take a value. An option typed `Option` might. */
 type Valued<O> = O extends { args: object } ? O : string extends NamesOf<O> ? O : never;
 
-/** A name or ref to read the value of an option in `O` by. A flag has no value to read. */
+/** A name to read the value of an option in `O` by. A flag has no value to read. */
 type ValueName<O> = OneOf<KeysOf<Valued<O>>>;
 
 /** A name of an option in `O`, for another option to refer to it by. */
@@ -201,9 +196,6 @@ type All<O> = O extends { isRepeatable: true | number }
  *   the spec.
  */
 interface OptionReader<Name, ValueName, Value, Values, Other = string> {
-  /** Escape hatch: the underlying map of option names to values. */
-  readonly options: Map<string, Other[]>;
-
   /** Every argument supplied to an option, or the defaults of its arguments if it wasn't supplied. */
   all<K extends Name>(name: WithValue<K, ValueName>): K extends keyof Values ? Values[K] : Other[];
 

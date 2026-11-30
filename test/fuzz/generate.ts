@@ -114,11 +114,9 @@ export interface GenerateOptions {
    */
   defaults?: boolean;
   /**
-   * Make some subcommands persistent. Like defaults, these come from a random
+   * Make some subcommands hidden. Like defaults, these come from a random
    * generator of their own, so the spec is otherwise the same as without them.
    */
-  persistentSubcommands?: boolean;
-  /** Make some subcommands hidden, from the same generator as `persistentSubcommands`. */
   hiddenSubcommands?: boolean;
   /**
    * Add what only help shows: descriptions, argument names, hidden options and
@@ -128,13 +126,26 @@ export interface GenerateOptions {
   help?: boolean;
   /**
    * Reuse objects the way a spec written by hand does: list an option of a
-   * command above again, the same object or a copy that repeats differently,
-   * list a persistent subcommand of a
-   * command above again lower down, and give some options a ref, a few of
-   * them the same one. Like defaults, these come from a random generator of
-   * their own, so the spec is otherwise the same as without them.
+   * command above again, the same object or a copy that repeats differently.
+   * Like defaults, these come from a random generator of their own, so the
+   * spec is otherwise the same as without them.
    */
   sharing?: boolean;
+  /**
+   * Only make specs the 8.0 spec checks would accept the names of: options
+   * named with a dash that keep a name to themselves wherever they can be
+   * used, and subcommands named without one. Command lines have no word
+   * starting with '+', which 7.0 read as options.
+   */
+  shared8?: boolean;
+  /**
+   * With `shared8`, also have an option with an optional argument require a
+   * separator, and make that its only argument, since 7.0 took the value as
+   * the next word otherwise. Specs made this way read the same in 7.0 and
+   * 8.0, so comparing the versions on them finds what changed that wasn't
+   * meant to.
+   */
+  like7?: boolean;
 }
 
 // Odd values too, so a default that looks like an option or `--` can't change
@@ -160,10 +171,9 @@ const DESCRIPTIONS = [
 const ARG_NAMES = ["v", "", "file", "a-much-longer-argument-name", "x"];
 const HELP_OPTION = { name: ["-h", "--help"], description: "Print a help message", isPersistent: true };
 
-// How often a subcommand is persistent or hidden, and how often a command line
-// starts with a walk down the spec. At these rates, about 5% of command lines
-// enter a persistent subcommand from below its parent, about 5% enter a hidden
-// one, and three in four have no walk.
+// How often a subcommand is persistent in a 7.0 spec, which is drawn so that a
+// spec is the same with or without it, how often one is hidden, and how often
+// a command line starts with a walk down the spec.
 const PERSISTENT_RATE = 0.2;
 const HIDDEN_RATE = 0.15;
 const WALK_RATE = 0.25;
@@ -219,12 +229,9 @@ export function generator(seed: number, options: GenerateOptions = {}) {
   // Both draws happen whichever options are on, so turning one on doesn't
   // change which subcommands the other picks.
   const subcommandKind = () => {
-    const persistent = kinds.chance(PERSISTENT_RATE);
+    kinds.chance(PERSISTENT_RATE);
     const hidden = kinds.chance(HIDDEN_RATE);
-    return {
-      ...(options.persistentSubcommands && persistent ? { isPersistent: true } : {}),
-      ...(options.hiddenSubcommands && hidden ? { hidden: true } : {}),
-    };
+    return options.hiddenSubcommands && hidden ? { hidden: true } : {};
   };
 
   const names = (pool: readonly string[]) =>
@@ -281,9 +288,8 @@ export function generator(seed: number, options: GenerateOptions = {}) {
     if (r.chance(0.3)) {
       c.action = action();
     }
-    if (r.chance(0.15)) {
-      c.requiresSubcommand = true;
-    }
+    // Where 7.0 drew `requiresSubcommand`.
+    r.chance(0.15);
     if (r.chance(0.5)) {
       const d: Record<string, unknown> = {};
       if (r.chance(0.4)) {
@@ -313,23 +319,9 @@ export function generator(seed: number, options: GenerateOptions = {}) {
     return c;
   };
 
-  /** Whether `target` is `from` or a command below it. */
-  const contains = (from: Subcommand, target: Spec | Subcommand, seen = new Set<Subcommand>()): boolean => {
-    if (from === target) {
-      return true;
-    }
-    if (seen.has(from)) {
-      return false;
-    }
-    seen.add(from);
-    return (from.subcommands ?? []).some((sub) => contains(sub, target, seen));
-  };
-
   /**
    * Reuse objects in `c` and below it, where `above` are the commands from
-   * the root to `c`'s parent. See {@link GenerateOptions.sharing}. Only a
-   * subcommand that doesn't contain `c` is listed in it, so the spec has no
-   * cycle.
+   * the root to `c`'s parent. See {@link GenerateOptions.sharing}.
    */
   const share = (c: Spec | Subcommand, above: (Spec | Subcommand)[], visited: Set<Spec | Subcommand>) => {
     if (visited.has(c)) {
@@ -345,17 +337,6 @@ export function generator(seed: number, options: GenerateOptions = {}) {
       const copy: Option = { ...option, isRepeatable: sharing.pick(repeats) };
       command.options = [...(command.options ?? []), sharing.chance(0.5) ? option : copy];
     }
-    for (const option of command.options ?? []) {
-      if (option.ref === undefined && sharing.chance(0.15)) {
-        (option as { ref?: string }).ref = sharing.pick(["r1", "r2", "r3", `r${sharing.int(1000)}`]);
-      }
-    }
-    const persistent = above.flatMap((a) =>
-      (a.subcommands ?? []).filter((sub) => sub.isPersistent && !contains(sub, c)),
-    );
-    if (persistent.length > 0 && sharing.chance(0.2)) {
-      command.subcommands = [...(command.subcommands ?? []), sharing.pick(persistent)];
-    }
     for (const sub of command.subcommands ?? []) {
       share(sub, [...above, c], visited);
     }
@@ -366,29 +347,19 @@ export function generator(seed: number, options: GenerateOptions = {}) {
     if (options.sharing) {
       share(s, [], new Set());
     }
+    if (options.shared8) {
+      shared8(s, [], options);
+    }
     return s;
   };
 
-  /**
-   * The exact names of a few nested subcommands from the top of `s`, then
-   * sometimes the name of a persistent subcommand of a command above the last
-   * one. Without a walk, few command lines get below a persistent
-   * subcommand's parent to name it there.
-   */
+  /** The exact names of a few nested subcommands from the top of `s`, so a line gets below them. */
   const walk = (s: Spec): string[] => {
     const names: string[] = [];
-    const path: (Spec | Subcommand)[] = [s];
     let command: Spec | Subcommand = s;
     while (command.subcommands && kinds.chance(0.8)) {
       command = kinds.pick(command.subcommands);
       names.push(kinds.pick(asArray(command.name)));
-      path.push(command);
-    }
-    const inherited = path
-      .slice(0, -1)
-      .flatMap((above) => (above.subcommands ?? []).filter((sub) => sub.isPersistent));
-    if (inherited.length > 0 && kinds.chance(0.6)) {
-      names.push(kinds.pick(asArray(kinds.pick(inherited).name)));
     }
     return names;
   };
@@ -446,8 +417,12 @@ export function generator(seed: number, options: GenerateOptions = {}) {
       return r.pick(["-", "+"]) + Array.from({ length: 1 + r.int(3) }, () => r.pick(chars)).join("");
     };
 
-    const words = Array.from({ length: r.int(7) }, word);
-    return options.persistentSubcommands && kinds.chance(WALK_RATE) ? [...walk(s), ...words] : words;
+    let words = Array.from({ length: r.int(7) }, word);
+    if (options.shared8) {
+      // 7.0 read a word starting with '+' as options.
+      words = words.map((each) => (each.startsWith("+") ? each.slice(1) : each));
+    }
+    return kinds.chance(WALK_RATE) ? [...walk(s), ...words] : words;
   };
 
   return { spec, input, random: r };
@@ -534,4 +509,53 @@ export function showSpec(spec: Spec): string {
     }
     return v === Infinity ? "Infinity" : v;
   });
+}
+
+/**
+ * Make `c` and below it, in place, a spec of the shape `shared8` asks for,
+ * where `above` are the commands from the root to `c`'s parent. See
+ * {@link GenerateOptions.shared8}. Making a spec that has the shape again
+ * changes nothing, so a test that shrinks one can keep each smaller spec in
+ * the shape.
+ */
+export function shared8(
+  c: Spec | Subcommand,
+  above: (Spec | Subcommand)[],
+  options: Pick<GenerateOptions, "like7">,
+): void {
+  const command = c as { options?: Option[]; subcommands?: Subcommand[] };
+  // Every name of an option above, persistent or not, since 7.0 kept the
+  // values of every option on a line under their names.
+  const taken = new Set(above.flatMap((a) => (a.options ?? []).flatMap((o) => asArray(o.name))));
+  const own = new Set<string>();
+  const kept: Option[] = [];
+  for (const option of command.options ?? []) {
+    const names = asArray(option.name).filter(
+      (name) =>
+        name.length > 1 && name.startsWith("-") && name !== "--" && !taken.has(name) && !own.has(name),
+    );
+    if (names.length === 0) {
+      continue;
+    }
+    names.forEach((name) => own.add(name));
+    const o = option as Option & Record<string, unknown>;
+    o.name = (names.length === 1 ? names[0] : [...new Set(names)]) as Option["name"];
+    // A value of an optional argument is attached in 8.0, and in 7.0 too
+    // where the option requires a separator. Then it's the only argument.
+    const args = asArray(o.args);
+    const optional = args.findIndex((arg) => arg.isOptional && !arg.isVariadic);
+    if (options.like7 && optional !== -1) {
+      o.args = args[optional];
+      o.requiresSeparator ??= true;
+    }
+    kept.push(o);
+  }
+  if (command.options) {
+    command.options = kept;
+  }
+  for (const sub of command.subcommands ?? []) {
+    const names = asArray(sub.name).filter((name) => !name.startsWith("-"));
+    (sub as { name: unknown }).name = names.length > 1 ? names : (names[0] ?? "sub");
+    shared8(sub, [...above, c], options);
+  }
 }

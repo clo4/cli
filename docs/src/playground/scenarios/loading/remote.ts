@@ -2,7 +2,6 @@ import * as CLI from "@clo4/cli";
 
 export default CLI.command({
   name: "remote",
-  requiresSubcommand: true,
   subcommands: [
     {
       name: "add",

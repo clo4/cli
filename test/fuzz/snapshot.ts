@@ -63,11 +63,6 @@ export function difference(
   if (x.argSeparatorIndex !== y.argSeparatorIndex) {
     return "argSeparatorIndex differs";
   }
-  const optionsA = JSON.stringify(optionEntries(x.options.options));
-  const optionsB = JSON.stringify(optionEntries(y.options.options));
-  if (optionsA !== optionsB) {
-    return `options differ: ${optionsA} vs ${optionsB}`;
-  }
   for (const name of optionNames) {
     for (const question of ["has", "get", "all", "count"] as const) {
       const answerA = JSON.stringify(x.options[question](name));

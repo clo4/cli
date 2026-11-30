@@ -37,73 +37,16 @@ test("testing: assertOptionsHaveLocallyUniqueNames", async () => {
   ).rejects.toThrow();
 });
 
-test("testing: assertOptionsHaveDifferentNamesFromParents", async () => {
-  const check = (spec: Subcommand) => runSpecCheck("assertOptionsHaveDifferentNamesFromParents", spec);
-  const withChild = (parent: Option, child: Option): Spec => ({
+test("testing: a subcommand can reuse a name of a parent's own option, but not of a persistent one", async () => {
+  const spec = (persistent: boolean): Spec => ({
     name: "test",
-    options: [parent],
-    subcommands: [{ name: "sub", options: [child] }],
+    options: [{ name: "-C", args: { name: "path" }, ...(persistent ? { isPersistent: true } : {}) }],
+    subcommands: [{ name: "one", options: [{ name: "-C" }] }],
   });
-
-  // Different options with exactly the same names
-  await expect(check(withChild({ name: "-C", args: {} }, { name: "-C" }))).rejects.toThrow();
-  await expect(
-    check(withChild({ name: ["-C", "--cd"], args: {} }, { name: ["--cd", "-C"] })),
-  ).rejects.toThrow();
-  await expect(
-    check({
-      name: "test",
-      options: [{ name: "-C", args: {} }],
-      subcommands: [{ name: "mid", subcommands: [{ name: "leaf", options: [{ name: "-C" }] }] }],
-    }),
-  ).rejects.toThrow();
-
-  // Every name of the parent's option is the child's too
-  await expect(
-    check(withChild({ name: "-C", args: { name: "dir" } }, { name: ["-C", "-D"] })),
-  ).rejects.toThrow(
-    "Option `test sub -C|-D` (index 0) has every name of a different option, `test -C`, so the parent's value can't be read. Add a name that only the parent's option uses, or give each a `ref`.",
+  await runSpecCheck("assertPersistentOptionNamesAreNotReused", spec(false));
+  await expect(runSpecCheck("assertPersistentOptionNamesAreNotReused", spec(true))).rejects.toThrow(
+    'Option `test one -C` (index 0) has the name "-C" of a persistent option above it, `test -C`. Give one of them another name.',
   );
-  // Every name of the child's option is the parent's too
-  await expect(check(withChild({ name: ["-C", "--cd"], args: {} }, { name: "-C" }))).rejects.toThrow(
-    "Option `test sub -C` (index 0) only has names of a different option, `test -C|--cd`, so it can't tell whether it was used. Add a name that only the subcommand's option uses, or give each a `ref`.",
-  );
-  // Same structure doesn't make options with different names one option
-  await expect(check(withChild({ name: "--verbose" }, { name: ["-v", "--verbose"] }))).rejects.toThrow();
-
-  // Each option has a name of its own
-  await check(withChild({ name: ["-C", "--cd"], args: {} }, { name: ["-C", "--moved"] }));
-  await check(withChild({ name: "-a" }, { name: "-b" }));
-
-  // Identical options
-  const constant: Option = { name: ["-v", "--verbose"], description: "Print more." };
-  await check(withChild(constant, constant));
-  await check(withChild(constant, { ...constant }));
-  await check(withChild(constant, { ...constant, name: ["--verbose", "-v"] }));
-  await check(withChild(help, help));
-  await check(withChild({ name: "--help", action() {} }, { name: "--help", action() {} }));
-  await check(withChild({ name: "-t", args: { name: "tag" } }, { name: "-t", args: { name: "tag" } }));
-
-  // Persistent parents belong to assertShadowingOptionsHaveRefs
-  await check(withChild({ name: "-C", isPersistent: true, args: {} }, { name: "-C" }));
-
-  // Same shape except for a property that changes the meaning
-  await expect(
-    check(withChild({ name: "-t", args: { name: "tag" } }, { name: "-t", args: { name: "tags" } })),
-  ).rejects.toThrow();
-});
-
-test("testing: testSpec rejects a clash with a parent option", async () => {
-  const spec: Spec = {
-    name: "test",
-    description: "Test.",
-    options: [{ name: "-C", description: "Directory.", args: { name: "path" } }],
-    subcommands: [
-      { name: "one", description: "One.", options: [{ name: "-C", description: "Copies." }] },
-      { name: "two", description: "Two." },
-    ],
-  };
-  await expect(Testing.testSpec(spec)()).rejects.toThrow(/same names/);
 });
 
 test("testing: assertSubcommandsHaveLocallyUniqueNames", async () => {
@@ -124,158 +67,6 @@ test("testing: assertSubcommandsHaveLocallyUniqueNames", async () => {
       subcommands: [{ name: ["one", "one"] }],
     }),
   ).rejects.toThrow();
-});
-
-test("testing: assertShadowingOptionsHaveRefs", async () => {
-  await runSpecCheck("assertShadowingOptionsHaveRefs", { name: "test" });
-  await runSpecCheck("assertShadowingOptionsHaveRefs", {
-    name: "test",
-    options: [{ name: "one", isPersistent: true }, { name: "two" }],
-  });
-  await runSpecCheck("assertShadowingOptionsHaveRefs", {
-    name: "test",
-    options: [{ name: "one", isPersistent: true }],
-    subcommands: [
-      {
-        name: "subcommand",
-        options: [{ name: "two" }],
-      },
-    ],
-  });
-  await runSpecCheck("assertShadowingOptionsHaveRefs", {
-    name: "test",
-    options: [{ name: "one", isPersistent: true }, { name: "one" }],
-  });
-  await expect(
-    runSpecCheck("assertShadowingOptionsHaveRefs", {
-      name: "test",
-      options: [{ name: "one", isPersistent: true }],
-      subcommands: [
-        {
-          name: "subcommand",
-          options: [{ name: "one" }],
-        },
-      ],
-    }),
-  ).rejects.toThrow();
-});
-
-test("testing: an option that shadows a persistent option passes once both have a ref", async () => {
-  const shadowing = (parentRef?: string, childRef?: string): Subcommand => ({
-    name: "test",
-    options: [{ name: ["-v", "--verbose"], isPersistent: true, ref: parentRef }],
-    subcommands: [{ name: "sub", options: [{ name: ["-v", "--version"], ref: childRef }] }],
-  });
-  await runSpecCheck("assertShadowingOptionsHaveRefs", shadowing("verbose", "version"));
-  await expect(runSpecCheck("assertShadowingOptionsHaveRefs", shadowing("verbose"))).rejects.toThrow(
-    /^Option `test sub -v\|--version` \(index 0\) shadows the name "-v" of a persistent option, .* Give it a `ref`/,
-  );
-  await expect(
-    runSpecCheck("assertShadowingOptionsHaveRefs", shadowing(undefined, "version")),
-  ).rejects.toThrow(
-    /^Option `test -v\|--verbose` \(index 0\) has its name "-v" shadowed by .* Give it a `ref`/,
-  );
-});
-
-test("testing: different options with the same names on a parent and a subcommand pass once both have a ref", async () => {
-  const sameNames = (parentRef?: string, childRef?: string): Subcommand => ({
-    name: "test",
-    options: [{ name: "-C", args: {}, ref: parentRef }],
-    subcommands: [{ name: "sub", options: [{ name: "-C", ref: childRef }] }],
-  });
-  await runSpecCheck("assertOptionsHaveDifferentNamesFromParents", sameNames("dir", "color"));
-  await expect(runSpecCheck("assertOptionsHaveDifferentNamesFromParents", sameNames("dir"))).rejects.toThrow(
-    /give each a `ref`/,
-  );
-});
-
-test("testing: assertRefsAreUnique", async () => {
-  const check = (spec: Subcommand) => runSpecCheck("assertRefsAreUnique", spec);
-  await check({ name: "test" });
-  await check({
-    name: "test",
-    options: [{ name: "-v", isPersistent: true, ref: "verbose" }],
-    subcommands: [{ name: "sub", options: [{ name: "-v", ref: "version" }] }],
-  });
-  // The same option object in two places is one option.
-  const shared = { name: "-v", ref: "verbose" } as const;
-  await check({ name: "test", options: [shared], subcommands: [{ name: "sub", options: [shared] }] });
-  // Sibling commands are never on one command line, so their options can have the same ref:
-  // `git -C dir switch -C branch` and `git -C dir branch -C old new`.
-  await check({
-    name: "git",
-    options: [{ name: "-C", args: { name: "path" }, ref: "directory" }],
-    subcommands: [
-      { name: "switch", options: [{ name: "-C", args: { name: "branch" }, ref: "create" }] },
-      { name: "branch", options: [{ name: "-C", ref: "create" }] },
-    ],
-  });
-
-  await expect(
-    check({
-      name: "test",
-      options: [{ name: "-v", isPersistent: true, ref: "v" }],
-      subcommands: [{ name: "sub", options: [{ name: "-v", ref: "v" }] }],
-    }),
-  ).rejects.toThrow(
-    /^Option `test sub -v` \(index 0\) has the ref "v", which Option `test -v` \(index 0\) has too/,
-  );
-  // Two levels apart is still one command line.
-  await expect(
-    check({
-      name: "test",
-      options: [{ name: "-C", ref: "c" }],
-      subcommands: [{ name: "a", subcommands: [{ name: "b", options: [{ name: "-C", ref: "c" }] }] }],
-    }),
-  ).rejects.toThrow(/has the ref "c", which Option `test -C` \(index 0\) has too/);
-  await expect(
-    check({ name: "test", options: [{ name: "-v", ref: "--quiet" }, { name: "--quiet" }] }),
-  ).rejects.toThrow(/has the ref "--quiet", which is a name of Option `test --quiet` \(index 1\)/);
-  // A name below that is a ref above.
-  await expect(
-    check({
-      name: "test",
-      options: [{ name: "-v", ref: "quiet" }],
-      subcommands: [{ name: "sub", options: [{ name: "quiet" }] }],
-    }),
-  ).rejects.toThrow(
-    /^Option `test sub quiet` \(index 0\) has the name "quiet", which is the ref of Option `test -v`/,
-  );
-  await expect(check({ name: "test", options: [{ name: "-v", ref: "-v" }] })).rejects.toThrow(
-    /has the ref "-v", which is one of its own names/,
-  );
-  await expect(check({ name: "test", options: [{ name: "-v", ref: "" }] })).rejects.toThrow(
-    /has an empty `ref`/,
-  );
-});
-
-test("testing: assertRefsAreNeeded", async () => {
-  const check = (spec: Subcommand) => runSpecCheck("assertRefsAreNeeded", spec);
-  await check({ name: "test", options: [{ name: "-v" }] });
-  await check({
-    name: "test",
-    options: [{ name: ["-v", "--verbose"], isPersistent: true, ref: "verbose" }],
-    subcommands: [{ name: "sub", options: [{ name: ["-v", "--version"], ref: "version" }] }],
-  });
-  // Two levels apart, and the option above isn't persistent.
-  await check({
-    name: "test",
-    options: [{ name: "-C", ref: "dir" }],
-    subcommands: [{ name: "a", subcommands: [{ name: "b", options: [{ name: "-C", ref: "color" }] }] }],
-  });
-  await expect(check({ name: "test", options: [{ name: "-v", ref: "verbose" }] })).rejects.toThrow(
-    /^Option `test -v` \(index 0\) has a `ref`, but shares no name with an option on a command above or below it/,
-  );
-  // Options on sibling commands never meet on one command line.
-  await expect(
-    check({
-      name: "test",
-      subcommands: [
-        { name: "a", options: [{ name: "-v", ref: "one" }] },
-        { name: "b", options: [{ name: "-v", ref: "two" }] },
-      ],
-    }),
-  ).rejects.toThrow(/has a `ref`, but shares no name/);
 });
 
 test("testing: assertRepeatableOptionsArePositiveIntegers", async () => {
@@ -416,36 +207,6 @@ test("testing: assertOptionArgSeparatorsHaveCharacters", async () => {
       ],
     }),
   ).rejects.toThrow();
-});
-
-test("testing: assertNamesReadBack checks options named + or -", async () => {
-  await runSpecCheck("assertNamesReadBack", { name: "test" });
-  await runSpecCheck("assertNamesReadBack", {
-    name: "test",
-    options: [
-      { name: "+", args: {} },
-      { name: "-", args: {} },
-    ],
-  });
-  await runSpecCheck("assertNamesReadBack", {
-    name: "test",
-    parserDirectives: { flagsArePosixNoncompliant: true },
-    options: [{ name: "+" }, { name: "-" }],
-  });
-  for (const option of [
-    { name: "+" },
-    { name: "-" },
-    { name: "+", args: [{}, { isOptional: true }] },
-    { name: "-", args: [{}, { isOptional: true }] },
-    { name: "-", args: { isVariadic: true } },
-  ] satisfies Option[]) {
-    await expect(
-      runSpecCheck("assertNamesReadBack", {
-        name: "test",
-        options: [option],
-      }),
-    ).rejects.toThrow();
-  }
 });
 
 test("testing: assertNamesHaveNoExtraWhitespace", async () => {
@@ -766,22 +527,6 @@ test("testing: subcommand messages name the subcommand once, with its index", as
   ).rejects.toThrow("Subcommand `t a` (index 0) has no description");
 });
 
-test("testing: assertCommandsRequiringSubcommandsHaveNoArguments", async () => {
-  await runSpecCheck("assertCommandsRequiringSubcommandsHaveNoArguments", {
-    name: "test",
-    requiresSubcommand: true,
-    subcommands: [{ name: "a", args: { name: "x" } }],
-  });
-  await expect(
-    runSpecCheck("assertCommandsRequiringSubcommandsHaveNoArguments", {
-      name: "test",
-      subcommands: [
-        { name: "group", requiresSubcommand: true, args: { name: "x" }, subcommands: [{ name: "a" }] },
-      ],
-    }),
-  ).rejects.toThrow("Subcommand `test group` (index 0) requires a subcommand, so it takes no arguments");
-});
-
 test("testing: assertPrefixMatchCommandsHaveNoArguments", async () => {
   await runSpecCheck("assertPrefixMatchCommandsHaveNoArguments", { name: "test" });
   await runSpecCheck("assertPrefixMatchCommandsHaveNoArguments", {
@@ -842,17 +587,15 @@ test("testing: testSpec runs all default steps with sentence names", async () =>
   expect(steps).toEqual([
     "A command with a loadSpec sets only what its parent reads, and loads a command that agrees",
     "Required arguments don't follow optional arguments",
-    "A command that requires a subcommand has no arguments",
     "The parser can use every default",
     "Every default passes its argument's parser",
     "Every number range has a number in it",
     "Repeatable options that are numbers are integers greater than 1",
     "Options have locally unique names",
-    "An option that shadows a persistent option has a ref, and so does the option it shadows",
-    "Different options on a subcommand and its parents have different names",
-    "No option a ref can meet on a command line has the same ref, or has it as a name",
-    "Only an option that shares a name with an option above or below it has a ref",
+    "No option below a persistent option has one of its names",
+    "An option's optional argument is its last, and only a variadic one follows another",
     "Subcommands have locally unique names",
+    "Option names start with a dash, and subcommand names don't",
     "The parser reads every option and subcommand the way it's written",
     "Option arg separators are not an empty string",
     "Names have no extra leading or trailing whitespace",
@@ -872,17 +615,15 @@ test("testing: testSpec supports function-style step names", async () => {
   expect(steps).toEqual([
     "assertLoadedCommandsMatch",
     "assertRequiredArgumentsDoNotFollowOptionalArguments",
-    "assertCommandsRequiringSubcommandsHaveNoArguments",
     "assertDefaultsCanBeUsed",
     "assertDefaultsPassTheirParse",
     "assertRangesAreNotEmpty",
     "assertRepeatableOptionsArePositiveIntegers",
     "assertOptionsHaveLocallyUniqueNames",
-    "assertShadowingOptionsHaveRefs",
-    "assertOptionsHaveDifferentNamesFromParents",
-    "assertRefsAreUnique",
-    "assertRefsAreNeeded",
+    "assertPersistentOptionNamesAreNotReused",
+    "assertOptionalOptionArgumentsStandAlone",
     "assertSubcommandsHaveLocallyUniqueNames",
+    "assertNamesHaveTheirDashes",
     "assertNamesReadBack",
     "assertOptionArgSeparatorsHaveCharacters",
     "assertNamesHaveNoExtraWhitespace",
@@ -1005,7 +746,7 @@ test("testing: assertNamesReadBack says what the parser reads a name as", async 
     }
     throw new Error("Expected the check to fail");
   };
-  await check({ name: "test", options: [{ name: ["-v", "--verbose"] }, { name: "-", args: {} }] });
+  await check({ name: "test", options: [{ name: ["-v", "--verbose"] }] });
   // A name with the separator in it is split there.
   expect(await fails({ name: "test", options: [{ name: "--a=b" }] })).toBe(
     "Option `test --a=b` (index 0) has the name '--a=b', but the parser reads it as an option that doesn't exist",
@@ -1021,7 +762,7 @@ test("testing: assertNamesReadBack says what the parser reads a name as", async 
   expect(await fails({ name: "test", options: [{ name: "--" }] })).toMatch(
     /reads it as the end of options, '--'$/,
   );
-  // A subcommand wins over an option, in every command the option reaches.
+  // A word that starts with a dash is an option, in every command the option reaches.
   expect(
     await fails({
       name: "test",
@@ -1029,7 +770,7 @@ test("testing: assertNamesReadBack says what the parser reads a name as", async 
       subcommands: [{ name: "sub", subcommands: [{ name: "--x" }] }],
     }),
   ).toMatch(
-    /^In `test sub`, option `test --x` \(index 0\) has the name '--x', but the parser reads it as the subcommand `test sub --x`$/,
+    /^Subcommand `test sub --x` \(index 0\) has the name '--x', but the parser reads it as the option `--x`$/,
   );
   expect(await fails({ name: "test", subcommands: [{ name: "a" }, { name: ["b", "a"] }] })).toMatch(
     /^Subcommand `test b\|a` \(index 1\) has the name 'a', but the parser reads it as the subcommand `test a`$/,
@@ -1068,36 +809,15 @@ test("testing: assertNamesReadBack writes each option with every value it takes"
   const check = (spec: Subcommand) => runSpecCheck("assertNamesReadBack", spec);
   await check({
     name: "test",
-    options: [
-      { name: "-", args: { name: "n" } },
-      { name: "+", args: { name: "n" } },
-    ],
-  });
-  await check({
-    name: "test",
     options: [{ name: "--o", args: [{}, { isOptional: true }, { isVariadic: true }] }],
   });
-  // The value is one no short option starts with, so it can follow '-'.
-  await check({ name: "test", options: [{ name: "-", args: {} }, { name: "-0" }, { name: "-1" }] });
+  // The value is one no short option starts with, so it can follow '-o'.
+  await check({ name: "test", options: [{ name: "-o", args: {} }, { name: "-0" }, { name: "-1" }] });
   // A value joined to the name is the option's only value.
-  await expect(
-    check({ name: "test", options: [{ name: "-", args: [{ name: "a" }, { name: "b" }] }] }),
-  ).rejects.toThrow(
-    "Option `test -` (index 0) is written '-<a> <b>', but in '-0 0' the parser reads '0' as an argument",
-  );
-  await expect(
-    check({ name: "test", options: [{ name: "+", args: { name: "n", isVariadic: true } }] }),
-  ).rejects.toThrow(
-    "Option `test +` (index 0) is written '+<n>...', but in '+0 0' the parser reads '0' as an argument",
-  );
   await expect(
     check({ name: "test", options: [{ name: "--o", args: [{}, {}], requiresSeparator: true }] }),
   ).rejects.toThrow(
     "Option `test --o` (index 0) is written '--o=<argument> <argument>', but in '--o=0 0' the parser reads '0' as an argument",
-  );
-  // An option named '-' without arguments can't be used, since '-' alone is an argument.
-  await expect(check({ name: "test", options: [{ name: "-" }] })).rejects.toThrow(
-    "Option `test -` (index 0) has the name '-', but the parser reads it as an argument",
   );
 });
 
@@ -1120,21 +840,14 @@ test("testing: option messages start by naming the option the same way", async (
     }),
   ).rejects.toThrow(/^Option `t -v` \(index 0\) has its `isRepeatable` value set to 1/);
   await expect(
-    runSpecCheck("assertShadowingOptionsHaveRefs", {
+    runSpecCheck("assertPersistentOptionNamesAreNotReused", {
       name: "t",
       options: [{ name: "-v", isPersistent: true }],
       subcommands: [{ name: "sub", options: [{ name: "-q" }, { name: "-v" }] }],
     }),
   ).rejects.toThrow(
-    /^Option `t sub -v` \(index 1\) shadows the name "-v" of a persistent option, Option `t -v` \(index 0\)/,
+    /^Option `t sub -v` \(index 1\) has the name "-v" of a persistent option above it, `t -v`/,
   );
-  await expect(
-    runSpecCheck("assertOptionsHaveDifferentNamesFromParents", {
-      name: "t",
-      options: [{ name: "-C", args: {} }],
-      subcommands: [{ name: "sub", options: [{ name: "-C" }] }],
-    }),
-  ).rejects.toThrow(/^Option `t sub -C` \(index 0\) has the same names as a different option, `t -C`/);
   await expect(
     runSpecCheck("assertOptionNameReferencesExist", {
       name: "t",
@@ -1152,13 +865,13 @@ test("testing: assertNamesReadBack rejects names the parser reads as something e
     ...(isPersistent ? { isPersistent: true } : {}),
   });
   const passes: Subcommand[] = [
-    { name: "test", options: [{ name: "--one" }, { name: "-o" }, { name: "+o" }] },
+    { name: "test", options: [{ name: "--one" }, { name: "-o" }] },
     // POSIX-noncompliant options are matched by their whole name.
     { name: "test", parserDirectives: { flagsArePosixNoncompliant: true }, options: [{ name: "-one" }] },
     {
       name: "test",
       parserDirectives: { flagsArePosixNoncompliant: true },
-      subcommands: [{ name: "example", options: [{ name: "one" }] }],
+      subcommands: [{ name: "example", options: [{ name: "-one" }] }],
     },
     // An option is only read as a subcommand where that subcommand can be.
     { name: "t", options: [{ name: "--build", isPersistent: true }], subcommands: [{ name: "build" }] },
@@ -1174,7 +887,6 @@ test("testing: assertNamesReadBack rejects names the parser reads as something e
       { name: "test", options: [{ name: "-one" }] },
       /'-one', but the parser reads it as an option that doesn't exist/,
     ],
-    [{ name: "test", subcommands: [{ name: "e", options: [{ name: "+one" }] }] }, /^Option `test e \+one`/],
     [{ name: "test", options: [{ name: "one" }] }, /'one', but the parser reads it as an argument/],
     [{ name: "test", subcommands: [{ name: "--" }] }, /^Subcommand `test --` \(index 0\) has the name '--'/],
     [
@@ -1183,27 +895,17 @@ test("testing: assertNamesReadBack rejects names the parser reads as something e
     ],
     [
       { name: "t", options: [{ name: "--foo" }], subcommands: [{ name: "--foo" }] },
-      "Option `t --foo` (index 0) has the name '--foo', but the parser reads it as the subcommand `t --foo`",
-    ],
-    // With prefix matching, a unique prefix of a subcommand's name enters it.
-    [
-      {
-        name: "t",
-        parserDirectives: { flagsArePosixNoncompliant: true, subcommandsMatchUniquePrefix: true },
-        options: [{ name: "bu", isPersistent: true }],
-        subcommands: [{ name: "build", subcommands: [{ name: "bundle" }] }],
-      },
-      "Option `t bu` (index 0) has the name 'bu', but the parser reads it as the subcommand `t build`",
+      "Subcommand `t --foo` (index 0) has the name '--foo', but the parser reads it as the option `--foo`",
     ],
     // A persistent option has to work with the directives of every command it reaches.
     [
       {
         name: "t",
         parserDirectives: { flagsArePosixNoncompliant: true },
-        options: [{ name: "verbose", isPersistent: true }],
+        options: [{ name: "-verbose", isPersistent: true }],
         subcommands: [{ name: "sub", parserDirectives: { flagsArePosixNoncompliant: false } }],
       },
-      /^In `t sub`, option `t verbose` \(index 0\) has the name 'verbose'/,
+      /^In `t sub`, option `t -verbose` \(index 0\) has the name '-verbose'/,
     ],
     [{ name: "test", options: [sep(":")] }, /^Option `test --o` \(index 0\) is written '--o:<argument>'/],
     [
@@ -1224,66 +926,10 @@ test("testing: assertNamesReadBack rejects names the parser reads as something e
   }
 });
 
-test("testing: an option with a ref isn't a common option its subcommands copied", async () => {
-  // Every subcommand has a -C, and each is a different option from the root's.
-  await runSpecCheck("assertCommonOptionsArePersistent", {
-    name: "git",
-    options: [{ name: "-C", args: { name: "path" }, ref: "directory" }],
-    subcommands: [
-      { name: "switch", options: [{ name: "-C", ref: "create" }] },
-      { name: "branch", options: [{ name: "-C", ref: "create" }] },
-    ],
-  });
-  await expect(
-    runSpecCheck("assertCommonOptionsArePersistent", {
-      name: "git",
-      options: [{ name: "-C" }],
-      subcommands: [
-        { name: "switch", options: [{ name: "-C" }] },
-        { name: "branch", options: [{ name: "-C" }] },
-      ],
-    }),
-  ).rejects.toThrow(/define the option once/);
-});
-
-test("testing: the spec checks follow a persistent subcommand into the commands that inherit it", async () => {
-  // `cli a p --x=1` reads `--x=1` with the separators of `a`, which `p` under
-  // the root never sees.
-  const spec: Spec = {
-    name: "cli",
-    subcommands: [
-      {
-        name: "p",
-        isPersistent: true,
-        options: [{ name: "--x", args: { name: "v" }, requiresSeparator: "=" }],
-      },
-      { name: "a", parserDirectives: { optionArgSeparators: ":" } },
-    ],
-  };
-  await expect(parse(["p", "--x=1"], spec)).resolves.toBeDefined();
-  await expect(parse(["a", "p", "--x=1"], spec)).rejects.toThrow();
-  await expect(runSpecCheck("assertNamesReadBack", spec)).rejects.toThrow(
-    /^Option `cli a p --x` \(index 0\) is written '--x=<v>', but '=' isn't one of the option arg separators there \(':'\)/,
-  );
-});
-
 test("testing: a persistent option listed again by a command that inherits it is reported as that", async () => {
   const verbose: Option = { name: "--verbose", isPersistent: true };
   const spec: Spec = { name: "cli", options: [verbose], subcommands: [{ name: "a", options: [verbose] }] };
-  await expect(runSpecCheck("assertShadowingOptionsHaveRefs", spec)).rejects.toThrow(
-    "Option `cli a --verbose` (index 0) is a persistent option that `cli a` already inherits, Option `cli --verbose` (index 0). Remove it from `cli a`.",
-  );
-});
-
-test("testing: a persistent subcommand's option that shadows an option of a command inheriting it needs a ref", async () => {
-  const spec: Spec = {
-    name: "cli",
-    subcommands: [
-      { name: "p", isPersistent: true, options: [{ name: "-v" }] },
-      { name: "a", options: [{ name: "-v", isPersistent: true }] },
-    ] as const,
-  };
-  await expect(runSpecCheck("assertShadowingOptionsHaveRefs", spec)).rejects.toThrow(
-    /^Option `cli a p -v` \(index 0\) shadows the name "-v" of a persistent option, Option `cli a -v` \(index 0\)/,
+  await expect(runSpecCheck("assertPersistentOptionNamesAreNotReused", spec)).rejects.toThrow(
+    "Option `cli a --verbose` (index 0) is a persistent option that `cli a` already has from above, `cli --verbose`. Remove it from `cli a`.",
   );
 });

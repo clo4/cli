@@ -114,7 +114,7 @@ for (const shell of shells) {
       args: [{ suggestions: ["position", "help", "ghost"] }, { suggestions: ["rest"], isVariadic: true }],
       parserDirectives: { optionArgSeparators: ["::", ":", "="], subcommandsMatchUniquePrefix: true },
       subcommands: [
-        { name: ["help", "h"], isPersistent: true, args: { suggestions: ["topic"] } },
+        { name: ["help", "h"], args: { suggestions: ["topic"] } },
         {
           name: "build",
           options: [{ name: "--verbose" }],
@@ -125,7 +125,7 @@ for (const shell of shells) {
         {
           name: "literal",
           parserDirectives: { flagsArePosixNoncompliant: true, optionArgSeparators: ":" },
-          options: [{ name: "/mode", args: { suggestions: ["auto"] } }, { name: "--literal" }],
+          options: [{ name: "-mode", args: { suggestions: ["auto"] } }, { name: "--literal" }],
         },
         {
           name: "ordered",
@@ -162,7 +162,7 @@ for (const shell of shells) {
       [["build", "help"], ""],
       [["--", "build"], ""],
       [["literal"], ""],
-      [["literal"], "/mode:a"],
+      [["literal"], "-mode:a"],
       [["ordered", "argument"], "--"],
       [["plain"], "--pair="],
     ];
@@ -176,9 +176,9 @@ for (const shell of shells) {
     async () => {
       for (let seed = 1; seed <= Number(process.env.DATA_SHELL_CASES ?? 50); seed++) {
         const generated = generator(seed, {
-          persistentSubcommands: true,
           hiddenSubcommands: true,
           help: true,
+          shared8: true,
         });
         const spec = generated.spec();
         let argNumber = 0;

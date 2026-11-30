@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import { parse } from "../src/parse.js";
 import type { Action, Option, OptionArgs, Spec, Subcommand } from "../src/types.js";
-import { map } from "./helpers.js";
+import { map, usedOptions } from "./helpers.js";
 
 import { ParseError } from "../src/errors.js";
 
@@ -82,7 +82,7 @@ test("parse: options without args are [] when present", async () => {
     ],
   };
   const result = await parse(["--present"], spec);
-  expect(result.options.options).toEqual(
+  expect(usedOptions(result)).toEqual(
     map({
       "--present": [],
       "--alias": [],
@@ -97,7 +97,7 @@ test("parse: options and args can be interspersed", async () => {
     args: [{}, {}],
   };
   const result = await parse(["value1", "--option", "value2"], spec);
-  expect(result.options.options).toEqual(map({ "--option": [] }));
+  expect(usedOptions(result)).toEqual(map({ "--option": [] }));
   expect(result.args).toEqual(["value1", "value2"]);
 });
 
@@ -108,7 +108,7 @@ test("parse: options can have values as the next argument", async () => {
     args: [{ name: "arg1" }, { name: "arg2" }],
   };
   const result = await parse(["value1", "--arg", "optionargval", "value2"], spec);
-  expect(result.options.options).toEqual(map({ "--arg": ["optionargval"] }));
+  expect(usedOptions(result)).toEqual(map({ "--arg": ["optionargval"] }));
   expect(result.args).toEqual(["value1", "value2"]);
 });
 
@@ -123,7 +123,7 @@ test("parse: options can take multiple arguments", async () => {
     ],
   };
   const result = await parse(["--arg", "value1", "value2"], spec);
-  expect(result.options.options).toEqual(map({ "--arg": ["value1", "value2"] }));
+  expect(usedOptions(result)).toEqual(map({ "--arg": ["value1", "value2"] }));
 });
 
 test("parse: action on spec gets returned", async () => {
@@ -166,8 +166,6 @@ test("parse: a command without an action still checks its arguments and options"
   });
   await expect(parse(["a"], spec)).rejects.toMatchObject({ message: expect.stringMatching(missingOption) });
   expect((await parse(["a", "--token"], spec)).action).toBeUndefined();
-  // Only a command that requires a subcommand skips them, when none is named.
-  expect((await parse([], { ...spec, args: undefined, requiresSubcommand: true })).action).toBeUndefined();
 });
 
 test("parse: action on option is preferred to spec action", async () => {
@@ -236,7 +234,7 @@ test("parse: option arguments can be separated with an equals", async () => {
     args: {},
   };
   const result = await parse(["--arg=value", "test"], spec);
-  expect(result.options.options).toEqual(map({ "--arg": ["value"] }));
+  expect(usedOptions(result)).toEqual(map({ "--arg": ["value"] }));
   expect(result.args).toEqual(["test"]);
 });
 
@@ -252,7 +250,7 @@ test("parse: option arg separator cannot be used with more than 1 arg", async ()
     ],
   };
   const result = await parse(["--plain=value", "--empty=", "--optional=value", "--variadic=value"], spec);
-  expect(result.options.options).toEqual(
+  expect(usedOptions(result)).toEqual(
     map({
       "--plain": ["value"],
       "--empty": [""],
@@ -268,46 +266,6 @@ test("parse: unknown options are rejected", async () => {
   await expect(parse(["-a"], spec)).rejects.toThrow();
   await expect(parse(["-test"], spec)).rejects.toThrow();
   await expect(parse(["--test"], spec)).rejects.toThrow();
-});
-
-test("parse: '-' is a valid option name", async () => {
-  const result = await parse(["-123"], {
-    name: "test",
-    options: [{ name: "-", args: {} }],
-  });
-  expect(result.options.options).toEqual(map({ "-": ["123"] }));
-});
-
-test("parse: '+' is a valid option name", async () => {
-  const result = await parse(["+123"], {
-    name: "test",
-    options: [{ name: "+", args: {} }],
-  });
-  expect(result.options.options).toEqual(map({ "+": ["123"] }));
-});
-
-test("parse: '-' option is used if the following character isn't a option", async () => {
-  const spec: Spec = {
-    name: "test",
-    options: [
-      { name: "-", args: {} },
-      { name: "-a", args: {} },
-    ],
-  };
-  expect((await parse(["-1a"], spec)).options.options).toEqual(map({ "-": ["1a"] }));
-  expect((await parse(["-a1"], spec)).options.options).toEqual(map({ "-a": ["1"] }));
-});
-
-test("parse: '+' option is used if the following character isn't a option", async () => {
-  const spec: Spec = {
-    name: "test",
-    options: [
-      { name: "+", args: {} },
-      { name: "+a", args: {} },
-    ],
-  };
-  expect((await parse(["+1a"], spec)).options.options).toEqual(map({ "+": ["1a"] }));
-  expect((await parse(["+a1"], spec)).options.options).toEqual(map({ "+a": ["1"] }));
 });
 
 test("parse: '+' and '-' are treated as args if they aren't valid options", async () => {
@@ -326,15 +284,7 @@ test("parse: '+' and '-' are treated as args if there is no argument", async () 
   };
   const result = await parse(["-", "+"], spec);
   expect(result.args).toEqual(["-", "+"]);
-  expect(result.options.options).toEqual(new Map());
-});
-
-test("parse: options starting with '+ can be chained", async () => {
-  const result = await parse(["+abc"], {
-    name: "test",
-    options: [{ name: "+a" }, { name: "+b" }, { name: "+c" }],
-  });
-  expect(result.options.options).toEqual(map({ "+a": [], "+b": [], "+c": [] }));
+  expect(usedOptions(result)).toEqual(new Map());
 });
 
 test("parse: options starting with a single dash can be chained", async () => {
@@ -342,7 +292,7 @@ test("parse: options starting with a single dash can be chained", async () => {
     name: "test",
     options: [{ name: "-a" }, { name: "-b" }, { name: "-c" }],
   });
-  expect(result.options.options).toEqual(map({ "-a": [], "-b": [], "-c": [] }));
+  expect(usedOptions(result)).toEqual(map({ "-a": [], "-b": [], "-c": [] }));
 });
 
 test("parse: chained options can have arguments in the same value with no separator", async () => {
@@ -350,7 +300,7 @@ test("parse: chained options can have arguments in the same value with no separa
     name: "test",
     options: [{ name: "-a" }, { name: "-b", args: {} }, { name: "-c" }],
   });
-  expect(result.options.options).toEqual(map({ "-a": [], "-b": ["c"] }));
+  expect(usedOptions(result)).toEqual(map({ "-a": [], "-b": ["c"] }));
 });
 
 test("parse: chained options ignore separators", async () => {
@@ -358,7 +308,7 @@ test("parse: chained options ignore separators", async () => {
     name: "test",
     options: [{ name: "-a" }, { name: "-b", args: {} }, { name: "-c" }],
   });
-  expect(result.options.options).toEqual(map({ "-a": [], "-b": ["c"] }));
+  expect(usedOptions(result)).toEqual(map({ "-a": [], "-b": ["c"] }));
 });
 
 test("parse: chained options can have arguments in the next word", async () => {
@@ -366,7 +316,7 @@ test("parse: chained options can have arguments in the next word", async () => {
     name: "test",
     options: [{ name: "-a" }, { name: "-b", args: {} }, { name: "-c" }],
   });
-  expect(result.options.options).toEqual(map({ "-a": [], "-b": ["c"] }));
+  expect(usedOptions(result)).toEqual(map({ "-a": [], "-b": ["c"] }));
 });
 
 test("parse: words starting with '--' that don't match a option is an error", async () => {
@@ -387,18 +337,18 @@ test("parse: POSIX-noncompliant options work as expected", async () => {
     name: "test",
     parserDirectives: { flagsArePosixNoncompliant: true },
     options: [
-      { name: ["present", "alias"] },
-      { name: "missing" },
-      { name: ["another", "another-alias"], args: {} },
+      { name: ["-present", "-alias"] },
+      { name: "-missing" },
+      { name: ["-another", "-another-alias"], args: {} },
     ],
   };
-  const result = await parse(["present", "another=value"], spec);
-  expect(result.options.options).toEqual(
+  const result = await parse(["-present", "-another=value"], spec);
+  expect(usedOptions(result)).toEqual(
     map({
-      present: [],
-      alias: [],
-      another: ["value"],
-      "another-alias": ["value"],
+      "-present": [],
+      "-alias": [],
+      "-another": ["value"],
+      "-another-alias": ["value"],
     }),
   );
 });
@@ -411,7 +361,7 @@ test("parse: option arguments can have another separator", async () => {
     args: {},
   };
   const result = await parse(["--arg:value", "test"], spec);
-  expect(result.options.options).toEqual(map({ "--arg": ["value"] }));
+  expect(usedOptions(result)).toEqual(map({ "--arg": ["value"] }));
   expect(result.args).toEqual(["test"]);
 });
 
@@ -424,7 +374,7 @@ test("parse: subcommands are optional", async () => {
   };
   const result = await parse(["test"], spec);
   expect(result.path).toEqual([spec]);
-  expect(result.options.options).toEqual(new Map());
+  expect(usedOptions(result)).toEqual(new Map());
   expect(result.args).toEqual(["test"]);
 });
 
@@ -468,9 +418,7 @@ test("parse: persistent options can be used before a subcommand", async () => {
     options: [{ name: "--persistent", isPersistent: true }],
     subcommands: [{ name: "subcommand" }],
   };
-  expect((await parse(["--persistent", "subcommand"], spec)).options.options).toEqual(
-    map({ "--persistent": [] }),
-  );
+  expect(usedOptions(await parse(["--persistent", "subcommand"], spec))).toEqual(map({ "--persistent": [] }));
 });
 
 test("parse: non-persistent options can be used before a subcommand", async () => {
@@ -482,7 +430,8 @@ test("parse: non-persistent options can be used before a subcommand", async () =
   };
   const result = await parse(["--not-persistent", "subcommand"], spec);
   expect(result.path).toEqual([spec, subcommand]);
-  expect(result.options.options).toEqual(map({ "--not-persistent": [] }));
+  // It isn't an option of the selected command, so its action can't read it.
+  expect(result.options.has("--not-persistent")).toBe(false);
   await expect(parse(["subcommand", "--not-persistent"], spec)).rejects.toThrow();
 });
 
@@ -502,7 +451,7 @@ test("parse: an option's value doesn't stop subcommand matching", async () => {
   const status: Subcommand = { name: "status" };
   const spec: Spec = {
     name: "git",
-    options: [{ name: "-C", args: { name: "path" } }],
+    options: [{ name: "-C", args: { name: "path" }, isPersistent: true }],
     subcommands: [status],
   };
   for (const input of [
@@ -511,9 +460,8 @@ test("parse: an option's value doesn't stop subcommand matching", async () => {
   ]) {
     const result = await parse(input, spec);
     expect(result.path).toEqual([spec, status]);
-    expect(result.options.options).toEqual(map({ "-C": ["/repo"] }));
+    expect(usedOptions(result)).toEqual(map({ "-C": ["/repo"] }));
   }
-  await expect(parse(["status", "-C", "/repo"], spec)).rejects.toThrow();
 });
 
 test("parse: a persistent option's value doesn't stop subcommand matching", async () => {
@@ -532,7 +480,7 @@ test("parse: a persistent option's value doesn't stop subcommand matching", asyn
     const result = await parse(input, spec);
     expect(result.path).toEqual([spec, evalCommand]);
     expect(result.args).toEqual([]);
-    expect(result.options.options).toEqual(map({ "--features": ["a"] }));
+    expect(usedOptions(result)).toEqual(map({ "--features": ["a"] }));
   }
 });
 
@@ -540,126 +488,47 @@ test("parse: a required option value can match a subcommand name", async () => {
   const status: Subcommand = { name: "status" };
   const spec: Spec = {
     name: "git",
-    options: [{ name: "-C", args: {} }],
+    options: [{ name: "-C", args: {}, isPersistent: true }],
     subcommands: [status],
   };
   const result = await parse(["-C", "status", "status"], spec);
   expect(result.path).toEqual([spec, status]);
-  expect(result.options.options).toEqual(map({ "-C": ["status"] }));
+  expect(usedOptions(result)).toEqual(map({ "-C": ["status"] }));
 });
 
-test("parse: a subcommand ends an option whose optional value is missing", async () => {
-  const sub: Subcommand = { name: "sub" };
+test("parse: an optional value is attached, so the word after the option is never it", async () => {
+  const sub: Subcommand = { name: "sub", args: { isOptional: true } };
   const spec: Spec = {
     name: "test",
-    options: [{ name: "--color", args: { isOptional: true } }],
+    options: [{ name: "--color", args: { isOptional: true }, isPersistent: true }],
     subcommands: [sub],
   };
   expect((await parse(["--color", "sub"], spec)).path).toEqual([spec, sub]);
-  expect((await parse(["--color", "auto", "sub"], spec)).options.options).toEqual(
-    map({ "--color": ["auto"] }),
-  );
+  expect(usedOptions(await parse(["--color=auto", "sub"], spec))).toEqual(map({ "--color": ["auto"] }));
+  const result = await parse(["sub", "--color", "auto"], spec);
+  expect(usedOptions(result)).toEqual(map({ "--color": [] }));
+  expect(result.args).toEqual(["auto"]);
 });
 
 test("parse: a subcommand closes the option before it", async () => {
   const sub: Subcommand = { name: "sub", args: { isOptional: true } };
   const spec: Spec = {
     name: "test",
-    options: [{ name: "--color", args: { isOptional: true } }],
+    options: [{ name: "--color", args: { isOptional: true }, isPersistent: true }],
     subcommands: [sub],
   };
   const result = await parse(["--color", "sub", "value"], spec);
   expect(result.path).toEqual([spec, sub]);
   expect(result.args).toEqual(["value"]);
-  expect(result.options.options).toEqual(map({ "--color": [] }));
+  expect(usedOptions(result)).toEqual(map({ "--color": [] }));
 });
 
-test("parse: an optional value only gives way to an exact subcommand name", async () => {
-  const sync: Subcommand = { name: "always-sync" };
-  const spec: Spec = {
-    name: "test",
-    parserDirectives: { subcommandsMatchUniquePrefix: true },
-    options: [{ name: "--color", args: { isOptional: true } }],
-    subcommands: [sync, { name: "build" }],
-  };
-  const prefix = await parse(["--color", "a"], spec);
-  expect(prefix.path).toEqual([spec]);
-  expect(prefix.options.options).toEqual(map({ "--color": ["a"] }));
-  const empty = await parse(["--color", ""], { ...spec, subcommands: [{ name: "build" }] });
-  expect(empty.path).toHaveLength(1);
-  expect(empty.options.options).toEqual(map({ "--color": [""] }));
-  expect((await parse(["--color", "always-sync"], spec)).path).toEqual([spec, sync]);
-  expect((await parse(["al"], spec)).path).toEqual([spec, sync]);
-  expect((await parse(["--color", "auto", "al"], spec)).path).toEqual([spec, sync]);
-});
-
-test("parse: distinct long names keep both values when short names clash", async () => {
-  const blame: Subcommand = {
-    name: "blame",
-    args: { isOptional: true },
-    options: [{ name: ["-C", "--moved-or-copied"] }],
-  };
-  const spec: Spec = {
-    name: "git",
-    options: [{ name: ["-C", "--cd"], args: {} }],
-    subcommands: [blame],
-  };
-  for (const input of [
-    ["-C", "/repo", "blame", "-C", "file"],
-    ["--cd", "/repo", "blame", "--moved-or-copied", "file"],
-  ]) {
-    const result = await parse(input, spec);
-    expect(result.args).toEqual(["file"]);
-    expect(result.options.get("--cd")).toBe("/repo");
-    expect(result.options.has("--moved-or-copied")).toBe(true);
-    // At blame, -C means the local option, which takes no argument.
-    expect(result.options.all("-C")).toEqual([]);
-  }
-});
-
-test("parse: a repeatable option's count follows its names across commands", async () => {
-  const verbose: Option = { name: ["-v", "--verbose"], isRepeatable: true };
-  const count = async (spec: Spec, name: string) =>
-    (await parse(["-v", "-v", "sub", "-v"], spec)).options.count(name);
-  const withChild = (option: Option): Spec => ({
-    name: "test",
-    options: [verbose],
-    subcommands: [{ name: "sub", options: [option] }],
-  });
-  expect(await count(withChild(verbose), "-v")).toBe(3);
-  expect(await count(withChild({ ...verbose }), "-v")).toBe(3);
-  const separate = withChild({ name: ["-v", "--inner"], isRepeatable: true });
-  expect(await count(separate, "--verbose")).toBe(2);
-  expect(await count(separate, "--inner")).toBe(1);
-  // An option with some of the parent's names is a different option too.
-  const subset = withChild({ name: "-v", isRepeatable: true });
-  expect(await count(subset, "--verbose")).toBe(2);
-  expect(await count(subset, "-v")).toBe(1);
-  // A copy with its names in another order is the same option.
-  expect(await count(withChild({ name: ["--verbose", "-v"], isRepeatable: true }), "-v")).toBe(3);
-});
-
-test("parse: a repeatable option's uses stay its own when another option shares a name", async () => {
-  // The persistent option shares `+a` with the local one, which wins it.
-  const spec: Spec = {
-    name: "test",
-    options: [
-      { name: "+a", isRepeatable: 2 },
-      { name: ["-c", "+a"], args: {}, isPersistent: true },
-    ],
-  };
-  const result = await parse(["-c", "v", "+a", "+a"], spec);
-  expect(result.options.get("-c")).toBe("v");
-  expect(result.options.count("+a")).toBe(2);
-  // A use of the other option between two uses doesn't drop the first.
-  const twice: Spec = {
-    name: "test",
-    options: [
-      { name: ["-x", "+x"], args: {}, isRepeatable: true },
-      { name: ["-x", "-y"], args: {}, isPersistent: true },
-    ],
-  };
-  expect((await parse(["-x1", "-y2", "+x3"], twice)).options.all("+x")).toEqual(["1", "3"]);
+test("parse: a persistent repeatable option counts its uses at every command", async () => {
+  const verbose: Option = { name: ["-v", "--verbose"], isRepeatable: 3, isPersistent: true };
+  const spec: Spec = { name: "test", options: [verbose], subcommands: [{ name: "sub" }] };
+  const { options } = await parse(["-v", "-v", "sub", "-v"], spec);
+  expect([options.count("-v"), options.count("--verbose")]).toEqual([3, 3]);
+  await expect(parse(["-v", "sub", "-vvv"], spec)).rejects.toThrow("Too many repetitions");
 });
 
 test("parse: a subcommand can reuse a parent option's name", async () => {
@@ -682,7 +551,7 @@ test("parse: option values don't count towards optionsMustPrecedeArguments", asy
     options: [{ name: "--a", args: {} }, { name: "--b" }],
   };
   const result = await parse(["--a", "1", "--b", "x", "--b"], spec);
-  expect(result.options.options).toEqual(map({ "--a": ["1"], "--b": [] }));
+  expect(usedOptions(result)).toEqual(map({ "--a": ["1"], "--b": [] }));
   expect(result.args).toEqual(["x", "--b"]);
 });
 
@@ -694,11 +563,11 @@ test("parse: '--' causes all words after it to become args", async () => {
     subcommands: [{ name: "subcommand", options: [{ name: "--yes" }] }],
   };
   const result1 = await parse(["--one", "--", "--two", "--"], spec);
-  expect(result1.options.options).toEqual(map({ "--one": [] }));
+  expect(usedOptions(result1)).toEqual(map({ "--one": [] }));
   expect(result1.args).toEqual(["--two", "--"]);
 
   const result2 = await parse(["--one", "--", "subcommand", "--yes"], spec);
-  expect(result2.options.options).toEqual(map({ "--one": [] }));
+  expect(usedOptions(result2)).toEqual(map({ "--one": [] }));
   expect(result2.args).toEqual(["subcommand", "--yes"]);
 });
 
@@ -722,7 +591,7 @@ test("parse: the last use of a non-repeatable option wins", async () => {
     name: "command",
     options: [{ name: "--flag" }, { name: ["-c", "--color"], args: {} }],
   };
-  expect((await parse(["--flag", "--flag"], spec)).options.options).toEqual(map({ "--flag": [] }));
+  expect(usedOptions(await parse(["--flag", "--flag"], spec))).toEqual(map({ "--flag": [] }));
   const { options } = await parse(["--color", "always", "-c", "never"], spec);
   expect([options.all("-c"), options.all("--color")]).toEqual([["never"], ["never"]]);
 });
@@ -732,7 +601,8 @@ test("parse: repeatable options definitely have one item in the array", async ()
     name: "command",
     options: [{ name: ["-r", "--rep"], isRepeatable: true }],
   };
-  expect((await parse(["--rep"], spec)).options.options).toEqual(map({ "--rep": [""], "-r": [""] }));
+  const { options } = await parse(["--rep"], spec);
+  expect([options.has("--rep"), options.all("--rep"), options.count("-r")]).toEqual([true, [], 1]);
 });
 
 test("parse: infinitely repeatable options work", async () => {
@@ -759,25 +629,13 @@ test("parse: finite repeatable options work", async () => {
   await expect(parse(["-rrr"], spec)).rejects.toThrow();
 });
 
-test("parse: a subcommand's copy of a repeatable option uses its own limit", async () => {
-  const withLimits = (parent: number, sub: number): Spec => ({
-    name: "command",
-    options: [{ name: "-v", isRepeatable: parent }],
-    subcommands: [{ name: "sub", options: [{ name: "-v", isRepeatable: sub }] }],
-  });
-  // The copies share their uses, so the last -v is the third use of both.
-  const input = ["-v", "-v", "sub", "-v"];
-  expect((await parse(input, withLimits(2, 3))).options.count("-v")).toBe(3);
-  await expect(parse(input, withLimits(3, 2))).rejects.toThrow("Too many repetitions");
-});
-
 test("parse: requiresSeparator is true", async () => {
   const spec: Spec = {
     name: "command",
     options: [{ name: "--sep", requiresSeparator: true, args: {} }],
     args: { isOptional: true },
   };
-  expect((await parse(["--sep=val"], spec)).options.options).toEqual(map({ "--sep": ["val"] }));
+  expect(usedOptions(await parse(["--sep=val"], spec))).toEqual(map({ "--sep": ["val"] }));
   await expect(parse(["--sep", "val"], spec)).rejects.toThrow();
 });
 
@@ -794,11 +652,11 @@ test("parse: requiresSeparator with optional argument", async () => {
     args: { isOptional: true },
   };
   const result1 = await parse(["--sep=val", "val"], spec);
-  expect(result1.options.options).toEqual(map({ "--sep": ["val"] }));
+  expect(usedOptions(result1)).toEqual(map({ "--sep": ["val"] }));
   expect(result1.args).toEqual(["val"]);
 
   const result2 = await parse(["--sep", "val"], spec);
-  expect(result2.options.options).toEqual(map({ "--sep": [] }));
+  expect(usedOptions(result2)).toEqual(map({ "--sep": [] }));
   expect(result2.args).toEqual(["val"]);
 });
 
@@ -808,7 +666,7 @@ test("parse: requiresSeparator with optional argument and following option", asy
     options: [{ name: "--sep", requiresSeparator: true, args: { isOptional: true } }, { name: "--example" }],
     args: { isOptional: true },
   };
-  expect((await parse(["--sep", "--example"], spec)).options.options).toEqual(
+  expect(usedOptions(await parse(["--sep", "--example"], spec))).toEqual(
     map({ "--sep": [], "--example": [] }),
   );
 });
@@ -828,7 +686,7 @@ test("parse: requiresSeparator with optional argument and following subcommand",
     args: { isOptional: true },
   };
   const result = await parse(["--sep", "example"], spec);
-  expect(result.options.options).toEqual(map({ "--sep": [] }));
+  expect(usedOptions(result)).toEqual(map({ "--sep": [] }));
   expect(result.path).toEqual([spec, spec.subcommands![0]]);
 });
 
@@ -839,7 +697,7 @@ test("parse: requiresSeparator with variadic argument", async () => {
     args: { isOptional: true },
   };
   const result = await parse(["--sep=val", "val"], spec);
-  expect(result.options.options).toEqual(map({ "--sep": ["val"] }));
+  expect(usedOptions(result)).toEqual(map({ "--sep": ["val"] }));
   expect(result.args).toEqual(["val"]);
 });
 
@@ -849,7 +707,7 @@ test("parse: requiresSeparator is the correct string", async () => {
     parserDirectives: { optionArgSeparators: ["=", ":"] },
     options: [{ name: "--sep", requiresSeparator: ":", args: {} }],
   };
-  expect((await parse(["--sep:val"], spec)).options.options).toEqual(map({ "--sep": ["val"] }));
+  expect(usedOptions(await parse(["--sep:val"], spec))).toEqual(map({ "--sep": ["val"] }));
   await expect(parse(["--sep=val"], spec)).rejects.toThrow();
 });
 
@@ -922,21 +780,6 @@ test("parse: dependsOn, bidirectional", async () => {
   await parse(["-a", "-b"], spec);
 });
 
-test("parse: requiresSubcommand without an action has none", async () => {
-  const result = await parse([], { name: "command", requiresSubcommand: true });
-  expect(result.action).toBeUndefined();
-});
-
-test("parse: requiresSubcommand keeps the command's action", async () => {
-  const action: Action = () => {};
-  const result = await parse([], {
-    name: "command",
-    requiresSubcommand: true,
-    action,
-  });
-  expect(result.action).toBe(action);
-});
-
 test("parse: Option.isRequired throws when not provided", async () => {
   const spec: Spec = {
     name: "command",
@@ -976,7 +819,7 @@ test("parse: hidden options still parse", async () => {
     name: "command",
     options: [{ name: "--secret", hidden: true, args: {} }],
   };
-  expect((await parse(["--secret", "value"], spec)).options.options).toEqual(map({ "--secret": ["value"] }));
+  expect(usedOptions(await parse(["--secret", "value"], spec))).toEqual(map({ "--secret": ["value"] }));
 });
 
 test("parse: hidden subcommands still dispatch", async () => {
@@ -1024,7 +867,7 @@ test("parse: a single input drives all three parser states", async () => {
   // ParseArgs -> (--normal) ParseOptionArgs -> (--sep) ParseOptionArgRequireSeparator
   // -> (posarg) ParseArgs
   const result = await parse(["--normal", "nval", "--sep=sval", "posarg"], spec);
-  expect(result.options.options).toEqual(map({ "--normal": ["nval"], "--sep": ["sval"] }));
+  expect(usedOptions(result)).toEqual(map({ "--normal": ["nval"], "--sep": ["sval"] }));
   expect(result.args).toEqual(["posarg"]);
 });
 
@@ -1066,7 +909,7 @@ test("parse: requiresSeparator string rejects the wrong separator on a variadic 
       },
     ],
   };
-  expect((await parse(["--sep:val"], spec)).options.options).toEqual(map({ "--sep": ["val"] }));
+  expect(usedOptions(await parse(["--sep:val"], spec))).toEqual(map({ "--sep": ["val"] }));
   await expect(parse(["--sep=val"], spec)).rejects.toThrow(/Incorrect separator/);
 });
 
@@ -1110,7 +953,7 @@ test("parse: a subcommand's own required option is still enforced", async () => 
     subcommands: [{ name: "sub", options: [{ name: "--name", isRequired: true, args: {} }] }],
   };
   await expect(parse(["sub"], spec)).rejects.toMatchObject({ message: expect.stringMatching(missingOption) });
-  expect((await parse(["sub", "--name", "x"], spec)).options.options).toEqual(map({ "--name": ["x"] }));
+  expect(usedOptions(await parse(["sub", "--name", "x"], spec))).toEqual(map({ "--name": ["x"] }));
 });
 
 test("parse: a long option splits at the first separator in the word", async () => {
@@ -1119,8 +962,8 @@ test("parse: a long option splits at the first separator in the word", async () 
     parserDirectives: { optionArgSeparators: ["=", ":"] },
     options: [{ name: "--define", args: {} }],
   };
-  expect((await parse(["--define=k:v"], spec)).options.options).toEqual(map({ "--define": ["k:v"] }));
-  expect((await parse(["--define:k=v"], spec)).options.options).toEqual(map({ "--define": ["k=v"] }));
+  expect(usedOptions(await parse(["--define=k:v"], spec))).toEqual(map({ "--define": ["k:v"] }));
+  expect(usedOptions(await parse(["--define:k=v"], spec))).toEqual(map({ "--define": ["k=v"] }));
 });
 
 test("parse: the longer of two separators that start at the same place wins", async () => {
@@ -1129,8 +972,8 @@ test("parse: the longer of two separators that start at the same place wins", as
     parserDirectives: { optionArgSeparators: ["=", "=="] },
     options: [{ name: "--define", args: {} }],
   };
-  expect((await parse(["--define==v"], spec)).options.options).toEqual(map({ "--define": ["v"] }));
-  expect((await parse(["--define=v==w"], spec)).options.options).toEqual(map({ "--define": ["v==w"] }));
+  expect(usedOptions(await parse(["--define==v"], spec))).toEqual(map({ "--define": ["v"] }));
+  expect(usedOptions(await parse(["--define=v==w"], spec))).toEqual(map({ "--define": ["v==w"] }));
 });
 
 test("parse: a repeatable option with an argument collects a value from each use", async () => {
@@ -1140,7 +983,7 @@ test("parse: a repeatable option with an argument collects a value from each use
   };
   expect((await parse(["-I", "a"], spec)).options.all("-I")).toEqual(["a"]);
   expect((await parse(["-Ia"], spec)).options.all("-I")).toEqual(["a"]);
-  expect((await parse(["-I", "a", "-Ib", "--include=c"], spec)).options.options).toEqual(
+  expect(usedOptions(await parse(["-I", "a", "-Ib", "--include=c"], spec))).toEqual(
     map({ "-I": ["a", "b", "c"], "--include": ["a", "b", "c"] }),
   );
 });
@@ -1191,7 +1034,7 @@ test("parse: a subcommand can turn off optionsMustPrecedeArguments", async () =>
   };
   const result = await parse(["sub", "a", "-v"], spec);
   expect(result.args).toEqual(["a"]);
-  expect(result.options.options).toEqual(map({ "-v": [] }));
+  expect(usedOptions(result)).toEqual(map({ "-v": [] }));
 });
 
 test("parse: a subcommand can turn off subcommandsMatchUniquePrefix", async () => {
@@ -1341,7 +1184,7 @@ test("parse: a subcommand inherits option arg separators", async () => {
     options: [{ name: "--g", args: {}, isPersistent: true }],
     subcommands: [{ name: "sub" }],
   };
-  expect((await parse(["sub", "--g:1"], spec)).options.options).toEqual(map({ "--g": ["1"] }));
+  expect(usedOptions(await parse(["sub", "--g:1"], spec))).toEqual(map({ "--g": ["1"] }));
   await expect(parse(["sub", "--g=1"], spec)).rejects.toMatchObject({
     message: expect.stringMatching(unknownOption),
   });
@@ -1355,14 +1198,14 @@ test("parse: a subcommand's separators apply to inherited options", async () => 
     options: [{ name: "--g", args: {}, isPersistent: true }],
     subcommands: [sub],
   };
-  expect((await parse(["sub", "--g=1"], spec)).options.options).toEqual(map({ "--g": ["1"] }));
+  expect(usedOptions(await parse(["sub", "--g=1"], spec))).toEqual(map({ "--g": ["1"] }));
   await expect(parse(["sub", "--g:1"], spec)).rejects.toMatchObject({
     message: expect.stringMatching(unknownOption),
   });
   // Before the subcommand, the parent's separators are still in effect.
   const before = await parse(["--g:1", "sub"], spec);
   expect(before.path).toEqual([spec, sub]);
-  expect(before.options.options).toEqual(map({ "--g": ["1"] }));
+  expect(usedOptions(before)).toEqual(map({ "--g": ["1"] }));
 });
 
 test("parse: an empty list of separators turns off attached values", async () => {
@@ -1380,9 +1223,9 @@ test("parse: an empty list of separators turns off attached values", async () =>
   await expect(parse(["sub", "--g=1"], spec)).rejects.toMatchObject({
     message: expect.stringMatching(unknownOption),
   });
-  expect((await parse(["sub", "--g", "1"], spec)).options.options).toEqual(map({ "--g": ["1"] }));
+  expect(usedOptions(await parse(["sub", "--g", "1"], spec))).toEqual(map({ "--g": ["1"] }));
   // A short option's value starts right after its name.
-  expect((await parse(["sub", "-o=1"], spec)).options.options).toEqual(map({ "-o": ["=1"] }));
+  expect(usedOptions(await parse(["sub", "-o=1"], spec))).toEqual(map({ "-o": ["=1"] }));
 });
 
 test("parse: a subcommand can turn off flagsArePosixNoncompliant", async () => {
@@ -1403,7 +1246,7 @@ test("parse: a subcommand can turn off flagsArePosixNoncompliant", async () => {
   await expect(parse(["sub", "--x"], spec)).rejects.toMatchObject({
     message: expect.stringMatching(unknownOption),
   });
-  expect((await parse(["sub", "-ab"], spec)).options.options).toEqual(map({ "-a": [], "-b": [] }));
+  expect(usedOptions(await parse(["sub", "-ab"], spec))).toEqual(map({ "-a": [], "-b": [] }));
 });
 
 test("parse: a POSIX-noncompliant option takes an attached value", async () => {
@@ -1411,13 +1254,13 @@ test("parse: a POSIX-noncompliant option takes an attached value", async () => {
     name: "test",
     args: { isOptional: true },
     parserDirectives: { flagsArePosixNoncompliant: true },
-    options: [{ name: "out", args: {} }, { name: "flag" }],
+    options: [{ name: "-out", args: {} }, { name: "-flag" }],
   };
-  const result = await parse(["out=x", "y"], spec);
-  expect(result.options.options).toEqual(map({ out: ["x"] }));
+  const result = await parse(["-out=x", "y"], spec);
+  expect(usedOptions(result)).toEqual(map({ "-out": ["x"] }));
   expect(result.args).toEqual(["y"]);
-  const error = await thrown(() => parse(["flag=x"], spec));
-  expect((error as ParseError).message).toBe("Option flag doesn't take arguments");
+  const error = await thrown(() => parse(["-flag=x"], spec));
+  expect((error as ParseError).message).toBe("Option -flag doesn't take arguments");
 });
 
 test("parse: a short option's value starts after the first listed separator it begins with", async () => {
@@ -1475,14 +1318,9 @@ test("parse: a short option's attached value can follow any configured separator
     parserDirectives: { optionArgSeparators: [":", "="] },
     options: [{ name: "-o", args: {} }],
   };
-  expect((await parse(["-o:1"], spec)).options.options).toEqual(map({ "-o": ["1"] }));
-  expect((await parse(["-o=1"], spec)).options.options).toEqual(map({ "-o": ["1"] }));
-  expect((await parse(["-o1"], spec)).options.options).toEqual(map({ "-o": ["1"] }));
-});
-
-test("parse: a '+' option takes an attached value after a separator", async () => {
-  const spec: Spec = { name: "test", options: [{ name: "+o", args: {} }] };
-  expect((await parse(["+o=1"], spec)).options.options).toEqual(map({ "+o": ["1"] }));
+  expect(usedOptions(await parse(["-o:1"], spec))).toEqual(map({ "-o": ["1"] }));
+  expect(usedOptions(await parse(["-o=1"], spec))).toEqual(map({ "-o": ["1"] }));
+  expect(usedOptions(await parse(["-o1"], spec))).toEqual(map({ "-o": ["1"] }));
 });
 
 test("parse: an optional value in the middle of a chain takes the rest of the word", async () => {
@@ -1490,13 +1328,13 @@ test("parse: an optional value in the middle of a chain takes the rest of the wo
     name: "test",
     options: [{ name: "-a" }, { name: "-b", args: { isOptional: true } }, { name: "-c" }],
   };
-  expect((await parse(["-abc"], spec)).options.options).toEqual(map({ "-a": [], "-b": ["c"] }));
+  expect(usedOptions(await parse(["-abc"], spec))).toEqual(map({ "-a": [], "-b": ["c"] }));
 });
 
 test("parse: an option waiting for a value takes unknown option-like words", async () => {
   const spec: Spec = { name: "test", options: [{ name: "-o", args: {} }, { name: "-v" }] };
-  expect((await parse(["-o", "-5"], spec)).options.options).toEqual(map({ "-o": ["-5"] }));
-  expect((await parse(["-o", "--x"], spec)).options.options).toEqual(map({ "-o": ["--x"] }));
+  expect(usedOptions(await parse(["-o", "-5"], spec))).toEqual(map({ "-o": ["-5"] }));
+  expect(usedOptions(await parse(["-o", "--x"], spec))).toEqual(map({ "-o": ["--x"] }));
   await expect(parse(["-o", "-v"], spec)).rejects.toMatchObject({
     message: expect.stringMatching(tooFewOptionArguments),
   });
@@ -1507,7 +1345,7 @@ test("parse: an option waiting for a value takes unknown option-like words", asy
 
 test("parse: requiresSeparator string rejects a short option's unseparated value", async () => {
   const spec: Spec = { name: "test", options: [{ name: "-q", args: {}, requiresSeparator: "=" }] };
-  expect((await parse(["-q=val"], spec)).options.options).toEqual(map({ "-q": ["val"] }));
+  expect(usedOptions(await parse(["-q=val"], spec))).toEqual(map({ "-q": ["val"] }));
   await expect(parse(["-qval"], spec)).rejects.toThrow(/Incorrect separator, use '='/);
 });
 
@@ -1517,7 +1355,7 @@ test("parse: a repeatable persistent option with an argument shares its uses wit
     options: [{ name: "--tag", args: {}, isRepeatable: 2, isPersistent: true }],
     subcommands: [{ name: "sub" }],
   };
-  expect((await parse(["--tag", "a", "sub", "--tag", "b"], spec)).options.options).toEqual(
+  expect(usedOptions(await parse(["--tag", "a", "sub", "--tag", "b"], spec))).toEqual(
     map({ "--tag": ["a", "b"] }),
   );
   await expect(parse(["--tag", "a", "sub", "--tag", "b", "--tag", "c"], spec)).rejects.toThrow(
@@ -1530,7 +1368,7 @@ test("parse: a repeatable option with a variadic argument collects every use's v
     name: "test",
     options: [{ name: "--p", args: { isVariadic: true }, isRepeatable: true }],
   };
-  expect((await parse(["--p", "a", "b", "--p", "c"], spec)).options.options).toEqual(
+  expect(usedOptions(await parse(["--p", "a", "b", "--p", "c"], spec))).toEqual(
     map({ "--p": ["a", "b", "c"] }),
   );
 });
@@ -1540,7 +1378,7 @@ test("parse: each use of a repeatable option needs its own arguments", async () 
     name: "test",
     options: [{ name: "--p", args: [{}, {}], isRepeatable: true }],
   };
-  expect((await parse(["--p", "a", "b", "--p", "c", "d"], spec)).options.options).toEqual(
+  expect(usedOptions(await parse(["--p", "a", "b", "--p", "c", "d"], spec))).toEqual(
     map({ "--p": ["a", "b", "c", "d"] }),
   );
   await expect(parse(["--p", "a", "b", "--p", "c"], spec)).rejects.toThrow("Option --p needs 2 arguments");
@@ -1557,14 +1395,14 @@ test("parse: a variadic option value takes a subcommand's name", async () => {
   };
   const required = await parse(["--files", "a", "build"], spec);
   expect(required.path).toEqual([spec]);
-  expect(required.options.options).toEqual(map({ "--files": ["a", "build"] }));
+  expect(usedOptions(required)).toEqual(map({ "--files": ["a", "build"] }));
   const optional = await parse(["--maybe", "build"], spec);
   expect(optional.path).toEqual([spec]);
-  expect(optional.options.options).toEqual(map({ "--maybe": ["build"] }));
+  expect(usedOptions(optional)).toEqual(map({ "--maybe": ["build"] }));
 });
 
 test("parse: a command that requires a subcommand reports a stray argument as an unknown command", async () => {
-  const spec: Spec = { name: "test", requiresSubcommand: true, subcommands: [{ name: "add" }] };
+  const spec: Spec = { name: "test", subcommands: [{ name: "add" }] };
   const error = await thrown(() => parse(["ad", "extra"], spec));
   expect(error).toBeInstanceOf(ParseError);
   expect((error as ParseError).message).toBe("Unknown command 'ad'");
@@ -1577,7 +1415,6 @@ test("parse: a command that requires a subcommand reports a stray argument as an
 test("parse: an ambiguous prefix is reported with the commands it could be", async () => {
   const spec: Spec = {
     name: "test",
-    requiresSubcommand: true,
     parserDirectives: { subcommandsMatchUniquePrefix: true },
     subcommands: [{ name: "status" }, { name: ["stash", "st"] }, { name: "store", hidden: true }],
   };
@@ -1601,7 +1438,6 @@ test("parse: a hidden command only matches its exact name in prefix mode", async
   const bundle: Subcommand = { name: "bundle", hidden: true };
   const spec: Spec = {
     name: "test",
-    requiresSubcommand: true,
     parserDirectives: { subcommandsMatchUniquePrefix: true },
     subcommands: [build, bundle],
   };
@@ -1659,12 +1495,12 @@ test("parse: a value attached to a short option without args says it takes none"
   expect((error as ParseError).message).toBe("Option -v doesn't take arguments");
   // An option named like the separator still chains.
   const chained: Spec = { name: "test", options: [{ name: "-v" }, { name: "-=" }] };
-  expect((await parse(["-v="], chained)).options.options).toEqual(map({ "-v": [], "-=": [] }));
+  expect(usedOptions(await parse(["-v="], chained))).toEqual(map({ "-v": [], "-=": [] }));
 });
 
 test("parse: requiresSeparator true rejects a short option's unseparated value", async () => {
   const spec: Spec = { name: "test", options: [{ name: "-o", args: {}, requiresSeparator: true }] };
-  expect((await parse(["-o=val"], spec)).options.options).toEqual(map({ "-o": ["val"] }));
+  expect(usedOptions(await parse(["-o=val"], spec))).toEqual(map({ "-o": ["val"] }));
   await expect(parse(["-oval"], spec)).rejects.toThrow("Missing separator, use '=' between -o and its value");
 });
 
@@ -1688,27 +1524,6 @@ test("parse: an option action skips argument count and option relationship check
   });
   await expect(parse(["--a"], spec)).rejects.toThrow("--a requires --b");
   await expect(parse(["--b", "--c"], spec)).rejects.toThrow("--c can't be used together with --b");
-});
-
-test("parse: a command that shows usage for a missing subcommand skips required options", async () => {
-  const spec: Spec = {
-    name: "test",
-    requiresSubcommand: true,
-    options: [{ name: "--token", isPersistent: true, isRequired: true }],
-    subcommands: [{ name: "a" }],
-  };
-  expect((await parse([], spec)).action).toBeUndefined();
-  await expect(parse(["a"], spec)).rejects.toMatchObject({ message: expect.stringMatching(missingOption) });
-});
-
-test("parse: a command that requires a subcommand accepts '--' alone, but no argument after it", async () => {
-  const spec: Spec = { name: "test", requiresSubcommand: true, subcommands: [{ name: "a" }] };
-  const result = await parse(["--"], spec);
-  expect(result.action).toBeUndefined();
-  expect(result.argSeparatorIndex).toBe(0);
-  await expect(parse(["--", "a"], spec)).rejects.toThrow('Too many arguments, "a" was unexpected');
-  const action: Action = () => {};
-  expect((await parse(["--"], { ...spec, action })).action).toBe(action);
 });
 
 test("parse: '--' after an argument is an argument when options must precede arguments", async () => {
@@ -1740,7 +1555,7 @@ test("parse: an attached value is the option's only value", async () => {
     ["-ma", "b"],
   ]) {
     const result = await parse(input, spec);
-    expect([...result.options.options.values()]).toEqual([["a"]]);
+    expect([...usedOptions(result).values()]).toEqual([["a"]]);
     expect(result.args).toEqual(["b"]);
   }
 });
@@ -1763,8 +1578,8 @@ test("options: a bare flag is there with no values", async () => {
 test("options: count gives the uses of a repeatable option without arguments", async () => {
   const spec: Spec = { name: "test", options: [{ name: ["-v", "--verbose"], isRepeatable: true }] };
   const { options } = await parse(["-vv", "--verbose"], spec);
-  expect(answers(options, "-v")).toEqual([true, "", ["", "", ""], 3]);
-  expect(answers(options, "--verbose")).toEqual([true, "", ["", "", ""], 3]);
+  expect(answers(options, "-v")).toEqual([true, undefined, [], 3]);
+  expect(answers(options, "--verbose")).toEqual([true, undefined, [], 3]);
   expect(answers((await parse([], spec)).options, "-v")).toEqual([false, undefined, [], 0]);
 });
 
@@ -1779,8 +1594,8 @@ test("options: a repeatable option with arguments gives the values of every use"
   const { options } = await parse(["-I", "a", "--include=b", "--pair", "x", "y"], spec);
   expect(answers(options, "-I")).toEqual([true, "a", ["a", "b"], 2]);
   expect(answers(options, "--include")).toEqual([true, "a", ["a", "b"], 2]);
-  // count counts values, so one use with two arguments counts 2.
-  expect(answers(options, "--pair")).toEqual([true, "x", ["x", "y"], 2]);
+  // count counts uses, so one use with two arguments counts 1.
+  expect(answers(options, "--pair")).toEqual([true, "x", ["x", "y"], 1]);
 });
 
 test("options: get and all give the defaults of an unused option", async () => {
@@ -1810,7 +1625,7 @@ test("options: an option whose first argument is optional only gets its default 
   };
   expect(answers((await parse([], spec)).options, "--color")).toEqual([false, undefined, [], 0]);
   expect(answers((await parse(["--color"], spec)).options, "--color")).toEqual([true, "auto", ["auto"], 1]);
-  expect(answers((await parse(["--color", "never"], spec)).options, "--color")).toEqual([
+  expect(answers((await parse(["--color=never"], spec)).options, "--color")).toEqual([
     true,
     "never",
     ["never"],
@@ -1830,11 +1645,11 @@ test("options: an option shared with a parent command answers after the subcomma
     subcommands: [{ name: "build" }],
   };
   const { options } = await parse(["-v", "-C", "/repo", "build", "-v"], spec);
-  expect(answers(options, "--verbose")).toEqual([true, "", ["", ""], 2]);
+  expect(answers(options, "--verbose")).toEqual([true, undefined, [], 2]);
   // The selected command finds the default of a persistent option nobody used.
   expect(answers(options, "--out")).toEqual([false, "dist", ["dist"], 0]);
-  // A parent's option used before the subcommand still answers there.
-  expect(answers(options, "-C")).toEqual([true, "/repo", ["/repo"], 1]);
+  // A parent's own option used before the subcommand isn't the selected command's.
+  expect(answers(options, "-C")).toEqual([false, undefined, [], 0]);
   expect(answers((await parse(["build", "--out", "x"], spec)).options, "--out")).toEqual([
     true,
     "x",
@@ -1843,74 +1658,10 @@ test("options: an option shared with a parent command answers after the subcomma
   ]);
 });
 
-test("options: each name answers for the option that last took it", async () => {
-  const spec: Spec = {
-    name: "test",
-    options: [{ name: ["-o", "--output"], args: { default: "root" }, isPersistent: true }],
-    subcommands: [{ name: "sub", options: [{ name: "-o", args: { default: "sub" } }] }],
-  };
-  // At sub, -o is the local option, and --output is still the persistent one.
-  const unused = (await parse(["sub"], spec)).options;
-  expect(answers(unused, "-o")).toEqual([false, "sub", ["sub"], 0]);
-  expect(answers(unused, "--output")).toEqual([false, "root", ["root"], 0]);
-  const local = (await parse(["sub", "-o", "x"], spec)).options;
-  expect(answers(local, "-o")).toEqual([true, "x", ["x"], 1]);
-  expect(answers(local, "--output")).toEqual([false, "root", ["root"], 0]);
-  // Using the persistent option stores its values under each of its names,
-  // so -o answers with them until the local option is used.
-  expect(answers((await parse(["--output", "y", "sub"], spec)).options, "-o")).toEqual([true, "y", ["y"], 1]);
-  const both = (await parse(["--output", "y", "sub", "-o", "x"], spec)).options;
-  expect(answers(both, "-o")).toEqual([true, "x", ["x"], 1]);
-  expect(answers(both, "--output")).toEqual([true, "y", ["y"], 1]);
-});
-
 test("options: each question works when an action takes it off the object", async () => {
   const spec: Spec = { name: "test", options: [{ name: "--port", args: { default: "8080" } }] };
-  const { options, has, get, all, count } = (await parse(["--port", "1"], spec)).options;
+  const { has, get, all, count } = (await parse(["--port", "1"], spec)).options;
   expect([has("--port"), get("--port"), all("--port"), count("--port")]).toEqual([true, "1", ["1"], 1]);
-  expect(options).toEqual(map({ "--port": ["1"] }));
-});
-
-test("options: an option with a ref is read by it, whichever option used a shared name last", async () => {
-  const spec: Spec = {
-    name: "test",
-    options: [{ name: ["-v", "--verbose"], isPersistent: true, isRepeatable: true, ref: "verbose" }],
-    subcommands: [
-      {
-        name: "sub",
-        options: [{ name: ["-v", "--version"], ref: "version", args: { name: "v", default: "1" } }],
-      },
-    ],
-  };
-  const both = (await parse(["-vv", "sub", "-v", "2"], spec)).options;
-  expect(answers(both, "verbose")).toEqual([true, "", ["", ""], 2]);
-  expect(answers(both, "version")).toEqual([true, "2", ["2"], 1]);
-  // The shared name holds the option used last.
-  expect(both.all("-v")).toEqual(["2"]);
-
-  const parent = (await parse(["-v", "sub"], spec)).options;
-  expect(answers(parent, "verbose")).toEqual([true, "", [""], 1]);
-  // An unused option's defaults are found by its ref.
-  expect(answers(parent, "version")).toEqual([false, "1", ["1"], 0]);
-
-  const neither = (await parse(["sub"], spec)).options;
-  expect(answers(neither, "verbose")).toEqual([false, undefined, [], 0]);
-  expect(answers(neither, "version")).toEqual([false, "1", ["1"], 0]);
-});
-
-test("options: options on sibling commands with the same ref are each read by it", async () => {
-  const spec: Spec = {
-    name: "git",
-    options: [{ name: "-C", args: { name: "path" }, ref: "directory" }],
-    subcommands: [
-      { name: "switch", args: { name: "branch" }, options: [{ name: "-C", ref: "create" }] },
-      { name: "branch", args: { name: "names", isVariadic: true }, options: [{ name: "-C", ref: "create" }] },
-    ],
-  };
-  const options = (await parse(["-C", "dir", "switch", "-C", "topic"], spec)).options;
-  expect(answers(options, "directory")).toEqual([true, "dir", ["dir"], 1]);
-  expect(answers(options, "create")).toEqual([true, undefined, [], 1]);
-  expect((await parse(["-C", "dir", "branch", "old", "new"], spec)).options.has("create")).toBe(false);
 });
 
 test("parse: dependsOn and exclusiveOn only count an option in scope where the option is used", async () => {
@@ -1947,9 +1698,9 @@ test("parse: an option's rules refer to the options its own command can use", as
     options: [
       { name: "--a", dependsOn: ["-v"] },
       { name: "--b", exclusiveOn: ["-v"] },
-      { name: ["-v", "--verbose"], isPersistent: true, ref: "verbose" },
+      { name: ["-v", "--verbose"], isPersistent: true },
     ],
-    subcommands: [{ name: "sub", options: [{ name: ["-v", "--version"], ref: "version" }] }],
+    subcommands: [{ name: "sub", options: [{ name: ["-v", "--version"] }] }],
   };
   await parse(["--a", "-v", "sub"], spec);
   await parse(["--a", "sub", "--verbose"], spec);
@@ -1958,18 +1709,6 @@ test("parse: an option's rules refer to the options its own command can use", as
   await expect(parse(["--b", "sub", "--verbose"], spec)).rejects.toThrow(
     "--b can't be used together with -v",
   );
-});
-
-test("parse: only uses of a repeatable copy count toward its limit", async () => {
-  // The root's `-v` and the subcommand's have the same names, so they're one
-  // option, but only the subcommand's copy is repeatable, twice.
-  const spec: Spec = {
-    name: "test",
-    options: [{ name: "-v", ref: "rootV", isPersistent: true }],
-    subcommands: [{ name: "sub", options: [{ name: "-v", ref: "subV", isRepeatable: 2 }] }],
-  };
-  await parse(["-v", "sub", "-v", "-v"], spec);
-  await expect(parse(["-v", "sub", "-v", "-v", "-v"], spec)).rejects.toThrow("Too many repetitions");
 });
 
 test("parse: an option takes any number of values", async () => {

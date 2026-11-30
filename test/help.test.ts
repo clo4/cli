@@ -67,26 +67,6 @@ test("help: no path, with subcommands", () => {
   expectIncludes(msg, "12345");
 });
 
-test("help: no path, with subcommands, requires subcommand", () => {
-  const spec: Spec = {
-    name: "TEST_NAME",
-    requiresSubcommand: true,
-    options: [{ name: ["-o", "--option"], description: "112233" }],
-    subcommands: [
-      { name: "unique-name", description: "98765" },
-      { name: "very-good", description: "12345" },
-    ],
-  };
-  const msg = getHelp([spec]);
-  expect(msg.startsWith("Usage:\n")).toBe(true);
-  expectIncludes(msg, "TEST_NAME [flags] <command>");
-  expectIncludes(msg, "\nCommands:\n");
-  expectIncludes(msg, "unique-name");
-  expectIncludes(msg, "98765");
-  expectIncludes(msg, "very-good");
-  expectIncludes(msg, "12345");
-});
-
 test("help: path with persistent options", () => {
   const spec: Spec = {
     name: "TEST_NAME",
@@ -167,22 +147,6 @@ test("help: option arguments are summarized", () => {
   expectIncludes(msg, "  --colon:<v>  ");
   expectIncludes(msg, "  --many <x> [y] [z]...  ");
   expectIncludes(msg, "  --unnamed <argument>  ");
-});
-
-test("help: an option named '-' or '+' shows its value straight after the name", () => {
-  const spec: Spec = {
-    name: "TEST_NAME",
-    options: [
-      { name: ["--lines", "-"], args: { name: "n" } },
-      { name: "+", args: { name: "n" } },
-    ],
-  };
-  const msg = getHelp([spec]);
-  expectIncludes(msg, "  -<n>, --lines <n>  ");
-  expectIncludes(msg, "  +<n>  ");
-  // Without the POSIX rules, '-' is a name like any other.
-  const noncompliant: Spec = { ...spec, parserDirectives: { flagsArePosixNoncompliant: true } };
-  expectIncludes(getHelp([noncompliant]), "  -, --lines <n>  ");
 });
 
 test("help: a multi-line option description stays aligned", () => {
@@ -309,47 +273,18 @@ test("help: an option lists only the names that still refer to it", () => {
   expectNotIncludes(msg, "-a, --all");
 });
 
-test("help: an option name a subcommand matches is left out, like the parser reads it", () => {
-  const spec: Spec = {
-    name: "TEST_NAME",
-    parserDirectives: { flagsArePosixNoncompliant: true, subcommandsMatchUniquePrefix: true },
-    options: [
-      { name: "build", description: "SHADOWED_FLAG" },
-      { name: ["bu", "--both"], description: "PREFIX_FLAG" },
-      { name: "keep", description: "KEPT_FLAG" },
-    ],
-    subcommands: [{ name: "build", description: "BUILD_CMD" }],
-  };
-  const msg = getHelp([spec]);
-  expectIncludes(msg, "BUILD_CMD");
-  expectNotIncludes(msg, "SHADOWED_FLAG");
-  expectIncludes(msg, "  --both  PREFIX_FLAG");
-  expectIncludes(msg, "  keep    KEPT_FLAG");
-});
-
 test("helpNames: reads the names after help in place of help", async () => {
-  const status: Subcommand = { name: "status", isPersistent: true };
   const add: Subcommand = { name: "add" };
   const remote: Subcommand = { name: "remote", subcommands: [add] };
-  const help: Subcommand = { name: "help", args: { isVariadic: true, isOptional: true }, isPersistent: true };
-  const spec: Spec = { name: "test", subcommands: [status, remote, help] };
+  const help: Subcommand = { name: "help", args: { isVariadic: true, isOptional: true } };
+  const spec: Spec = { name: "test", subcommands: [remote, help] };
   const at = [spec, help] as const;
 
   expect(await helpNames(at, ["remote", "add"])).toMatchObject({ path: [spec, remote, add], error: null });
   expect((await helpNames(at, ["remote", "ad"])).error).toMatchObject({ message: "Unknown command 'ad'" });
-
-  // An inherited copy of help ends the names, and isn't offered as a name.
-  expect(await helpNames(at, ["remote", "help", "add"])).toEqual({
-    path: [spec, remote],
-    error: null,
-    subcommands: [],
-  });
-  expect((await helpNames(at, ["remote"])).subcommands).toEqual([
-    { command: add, names: ["add"] },
-    { command: status, names: ["status"] },
-  ]);
-  // Where help is a command's own subcommand, its name leads to help.
+  expect((await helpNames(at, ["remote"])).subcommands).toEqual([add]);
+  // Help is a subcommand like any other, so its name leads to help.
   expect((await helpNames(at, ["help"])).path).toEqual([spec, help]);
   // With no names, help is for the command it follows.
-  expect((await helpNames([spec, remote, help], [])).path).toEqual([spec, remote]);
+  expect((await helpNames(at, [])).path).toEqual([spec]);
 });

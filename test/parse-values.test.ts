@@ -283,7 +283,7 @@ test("a parse turns each value into what the action receives", async () => {
   expect(init!.options.get("--mode")).toBe("release");
   // A value without a parse is the string that was typed.
   expect(init!.options.get("--token")).toBe("abc");
-  expect(init!.options.options.get("--toggle")).toEqual([true]);
+  expect(init!.options.all("--toggle")).toEqual([true]);
 });
 
 test("a default goes through its argument's parser", async () => {
@@ -493,38 +493,6 @@ test("each value is parsed once, and only for the command that runs", async () =
   expect([...calls].sort()).toEqual(["a", "b", "local-default", "x", "y"]);
   expect(init!.options.all("--tag")).toEqual(["a", "b"]);
   expect(init!.args).toEqual(["x", "y"]);
-});
-
-test("an option read by its ref has its parsed value", async () => {
-  const spec = CLI.spec({
-    name: "demo",
-    options: [
-      {
-        name: "--level",
-        ref: "root-level",
-        description: "x",
-        isPersistent: true,
-        args: { name: "n", parse: port },
-      },
-    ],
-    subcommands: [
-      {
-        name: "sub",
-        options: [
-          {
-            name: "--level",
-            ref: "sub-level",
-            description: "x",
-            args: { name: "n", parse: schema((value) => `sub ${value}`) },
-          },
-        ],
-      },
-    ],
-  });
-  const { init } = await received(spec, ["--level", "1", "sub", "--level", "2"]);
-  expect(init!.options.get("root-level")).toBe(1);
-  expect(init!.options.get("sub-level")).toBe("sub 2");
-  expect(init!.options.get("--level")).toBe("sub 2");
 });
 
 test("spec check: every number range has a number in it", async () => {

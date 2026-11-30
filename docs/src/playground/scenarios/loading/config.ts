@@ -2,7 +2,6 @@ import * as CLI from "@clo4/cli";
 
 export default CLI.command({
   name: "config",
-  requiresSubcommand: true,
   subcommands: [
     {
       name: "get",

@@ -4,7 +4,7 @@ import { getHelp } from "../src/help.js";
 
 import { parse } from "../src/parse.js";
 import type { Spec } from "../src/types.js";
-import { captureConsole, expectIncludes, map, run, runSpecCheck } from "./helpers.js";
+import { captureConsole, expectIncludes, map, run, runSpecCheck, usedOptions } from "./helpers.js";
 
 test("defaults: a missing positional argument gets its default", async () => {
   const spec: Spec = {
@@ -67,17 +67,15 @@ test("defaults: a bare option gets the defaults of its optional arguments", asyn
         name: "--size",
         args: [
           { name: "w", default: "80" },
-          { name: "h", isOptional: true, default: "24" },
+          { name: "h", isOptional: true, isVariadic: true, default: "24" },
         ],
       },
     ],
   };
-  expect((await parse(["--inspect"], spec)).options.options).toEqual(map({ "--inspect": ["9229"] }));
-  expect((await parse(["--inspect=4000"], spec)).options.options).toEqual(map({ "--inspect": ["4000"] }));
-  expect((await parse(["--size", "100"], spec)).options.options).toEqual(map({ "--size": ["100", "24"] }));
-  expect((await parse(["--size", "100", "50"], spec)).options.options).toEqual(
-    map({ "--size": ["100", "50"] }),
-  );
+  expect(usedOptions(await parse(["--inspect"], spec))).toEqual(map({ "--inspect": ["9229"] }));
+  expect(usedOptions(await parse(["--inspect=4000"], spec))).toEqual(map({ "--inspect": ["4000"] }));
+  expect(usedOptions(await parse(["--size", "100"], spec))).toEqual(map({ "--size": ["100", "24"] }));
+  expect(usedOptions(await parse(["--size", "100", "50"], spec))).toEqual(map({ "--size": ["100", "50"] }));
 });
 
 test("defaults: an option whose first argument is optional gets nothing when it's left out", async () => {
@@ -116,9 +114,7 @@ test("defaults: each use of a repeatable option gets the default", async () => {
     name: "test",
     options: [{ name: "-l", isRepeatable: true, args: { name: "level", isOptional: true, default: "1" } }],
   };
-  expect((await parse(["-l", "-l", "3", "-l"], spec)).options.options).toEqual(
-    map({ "-l": ["1", "3", "1"] }),
-  );
+  expect(usedOptions(await parse(["-l", "-l3", "-l"], spec))).toEqual(map({ "-l": ["1", "3", "1"] }));
 });
 
 test("defaults: an option that isn't used has its defaults looked up by name", async () => {
@@ -130,7 +126,7 @@ test("defaults: an option that isn't used has its defaults looked up by name", a
     ],
   };
   const { options } = await parse([], spec);
-  expect(options.options).toEqual(map({}));
+  expect(options.has("-p")).toBe(false);
   expect(options.all("-p")).toEqual(["8080"]);
   expect(options.all("--port")).toEqual(["8080"]);
   expect(options.all("--host")).toEqual([]);
@@ -148,7 +144,6 @@ test("defaults: get and all fall back to defaults, has and count don't", async (
   expect(options.all("--port")).toEqual(["8080"]);
   expect(options.has("--port")).toBe(false);
   expect(options.count("--port")).toBe(0);
-  expect(options.options.has("--port")).toBe(false);
 });
 
 test("defaults: a default doesn't satisfy or break option rules", async () => {
@@ -229,18 +224,6 @@ test("help lists positional arguments when one has a description or default", as
       "",
     ].join("\n"),
   );
-});
-
-test("help leaves out the Arguments section when there's nothing to add to usage", async () => {
-  const plain: Spec = { name: "serve", args: [{ name: "dir" }, { name: "rest", isOptional: true }] };
-  expect(getHelp([plain])).not.toContain("Arguments:");
-  const grouping: Spec = {
-    name: "serve",
-    requiresSubcommand: true,
-    args: { name: "dir", description: "Never used" },
-    subcommands: [{ name: "start", description: "Start" }],
-  };
-  expect(getHelp([grouping])).not.toContain("Arguments:");
 });
 
 test("assertDescriptionLineLengthUnder69 checks positional argument descriptions", async () => {

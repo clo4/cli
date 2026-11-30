@@ -3,7 +3,6 @@ import type { Arg, Option, Spec, Subcommand } from "../types.js";
 import type { Suggestion } from "./types.js";
 import { minArgs, maxArgs } from "../args.js";
 import { shownDescription } from "../help.js";
-import { optionKey } from "../scope.js";
 import { staticParser } from "./parser.js";
 import { asArray } from "../util.js";
 
@@ -31,14 +30,13 @@ interface Visitor {
 
 /**
  * Assign stable numeric IDs and describe the static graph, preserving object
- * identity, option-name identity and inherited directive overrides. Never enter
- * a loadSpec: the shell delegates completion inside that command to the app.
+ * identity and inherited directive overrides. Never enter a loadSpec: the
+ * shell delegates completion inside that command to the app.
  */
 export function compileCompletionSpec(spec: Spec, visitor: Visitor): void {
   const commands = new Map<Subcommand, number>();
   const options = new Map<Option, number>();
   const args = new Map<Arg, number>();
-  const keys = new Map<string, number>();
   const parserRows = new Map<string, number>();
   const set = visitor.data;
   const argId = (arg: Arg): number => {
@@ -126,18 +124,18 @@ export function compileCompletionSpec(spec: Spec, visitor: Visitor): void {
     }
     const id = options.size + 1;
     options.set(option, id);
-    const key = optionKey(option);
-    if (!keys.has(key)) {
-      keys.set(key, keys.size + 1);
-    }
-    set("o", id, "key", [keys.get(key)!]);
+    // An option is itself: its uses, repeats and exclusions are its own.
+    set("o", id, "key", [id]);
     set("o", id, "hidden", [option.hidden ? 1 : 0]);
     set("o", id, "required", [option.isRequired ? 1 : 0]);
     set("o", id, "names", asArray(option.name));
     set("o", id, "persistent", [option.isPersistent ? 1 : 0]);
     set("o", id, "args", asArray(option.args).map(argId));
     set("o", id, "min", [minArgs(option.args)]);
-    set("o", id, "max", [maxArgs(option.args) === Infinity ? -1 : maxArgs(option.args)]);
+    // How many values it takes as words of their own. An optional argument's
+    // value is attached, so past the required ones, only a variadic argument
+    // takes more.
+    set("o", id, "max", [maxArgs(option.args) === Infinity ? -1 : minArgs(option.args)]);
     set("o", id, "separator", [typeof option.requiresSeparator === "string" ? option.requiresSeparator : ""]);
     set("o", id, "anySeparator", [option.requiresSeparator === true ? 1 : 0]);
     set("o", id, "repeat", [option.isRepeatable === true ? -1 : (option.isRepeatable ?? 0)]);
@@ -166,7 +164,7 @@ export function compileCompletionSpec(spec: Spec, visitor: Visitor): void {
     commands.set(command, id);
     set("c", id, "names", asArray(command.name));
     set("c", id, "hidden", [command.hidden ? 1 : 0]);
-    set("c", id, "persistent", [command.isPersistent ? 1 : 0]);
+    set("c", id, "persistent", [0]);
     set("c", id, "lazy", [command.loadSpec ? 1 : 0]);
     set("c", id, "args", asArray(command.args).map(argId));
     set("c", id, "options", (command.options ?? []).map(optionId));

@@ -36,7 +36,7 @@ export interface SpecTree {
 type Command = Spec | Subcommand;
 
 const isCommand = (piece: Piece): piece is Command =>
-  "subcommands" in piece || "action" in piece || "loadSpec" in piece || "requiresSubcommand" in piece;
+  "subcommands" in piece || "action" in piece || "loadSpec" in piece;
 
 /** Whether `copy` is `command` with other metadata, as the parser makes of a loaded command. */
 const copies = (copy: Command, command: Command) =>

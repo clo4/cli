@@ -55,7 +55,6 @@ function reason(): CLI.Option {
 const demo = CLI.spec({
   name: "demo",
   description: described,
-  requiresSubcommand: true,
   options: [
     CLI.help,
     { name: ["-v", "--verbose"], description: "Say more.", isPersistent: true },
@@ -143,7 +142,6 @@ const demo = CLI.spec({
     {
       name: "sourcemap",
       description: "Source maps.",
-      requiresSubcommand: true,
       options: [{ name: "--raw", description: "Raw.", isPersistent: true }],
       subcommands: [
         {
@@ -240,7 +238,7 @@ CLI.spec({
       args: [{ name: "a" }, { name: "b", isOptional: true, isVariadic: true }],
       action: ({ args }) => is<[string, ...string[]]>()(args),
     },
-    { name: "group", requiresSubcommand: true, action: ({ args }) => is<[]>()(args) },
+    { name: "group", action: ({ args }) => is<[]>()(args) },
     { name: "none", action: ({ args }) => is<[]>()(args) },
   ],
 });
@@ -294,28 +292,6 @@ CLI.spec({
       name: "c",
       action({ args }) {
         is<[]>()(args);
-      },
-    },
-  ],
-});
-
-// Two options that share a name are each read by a ref.
-CLI.spec({
-  name: "refs",
-  options: [{ name: ["-v", "--verbose"], isPersistent: true, isRepeatable: true, ref: "verbose" }],
-  subcommands: [
-    {
-      name: "sub",
-      options: [{ name: ["-v", "--version"], ref: "version", args: { name: "v", default: "1" } }],
-      action({ options }) {
-        is<string>()(options.get("version"));
-        // @ts-expect-error A flag has no value to get, by its ref either.
-        options.get("verbose");
-        is<number>()(options.count("verbose"));
-        // The shared name could be either option.
-        is<string | undefined>()(options.get("-v"));
-        // @ts-expect-error A ref no option has.
-        options.has("verbos");
       },
     },
   ],
@@ -384,15 +360,13 @@ CLI.spec({
       name: "build",
       options: [
         { name: "--json", exclusiveOn: ["--quiet", "--pretty"] },
-        { name: "--pretty", ref: "pretty" },
+        { name: "--pretty" },
         { name: "--sign", dependsOn: ["--output"] },
         { name: "--output", args: { name: "file" } },
         // @ts-expect-error A misspelled name.
         { name: "--a", dependsOn: ["--outptu"] },
         // @ts-expect-error An option of the root that isn't persistent.
         { name: "--b", exclusiveOn: ["--root-only"] },
-        // @ts-expect-error A ref isn't a name.
-        { name: "--c", exclusiveOn: ["pretty"] },
       ],
     },
   ],

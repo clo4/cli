@@ -76,7 +76,7 @@ async function parity(spec: Spec, inputs: readonly Input[]) {
 bash(
   "static Bash completion preserves command scope, option uses, argument slots and directives",
   async () => {
-    const help: Subcommand = { name: ["help", "h"], isPersistent: true, args: { suggestions: ["topic"] } };
+    const help: Subcommand = { name: ["help", "h"], args: { suggestions: ["topic"] } };
     const spec: Spec = {
       name: "native-bash",
       options: [
@@ -104,7 +104,7 @@ bash(
         {
           name: "literal",
           parserDirectives: { flagsArePosixNoncompliant: true, optionArgSeparators: ":" },
-          options: [{ name: ["mode", "/mode", "-long"], args: { suggestions: ["auto"] } }, { name: "flag" }],
+          options: [{ name: ["-mode", "-long"], args: { suggestions: ["auto"] } }, { name: "-flag" }],
           args: { suggestions: ["argument"] },
         },
         {
@@ -143,8 +143,8 @@ bash(
       [["--", "build"], ""],
       [[], "--joined=p"],
       [["literal"], ""],
-      [["literal", "mode"], ""],
-      [["literal"], "/mode:a"],
+      [["literal", "-mode"], ""],
+      [["literal"], "-mode:a"],
       [["ordered", "argument"], "--"],
     ]);
     expect(existsSync(marker)).toBe(false);
@@ -155,7 +155,7 @@ bash(
   "generated specs match in-process completion for all static candidates",
   async () => {
     for (let seed = 1; seed <= Number(process.env.BASH_CASES ?? 100); seed++) {
-      const generated = generator(seed, { persistentSubcommands: true, hiddenSubcommands: true, help: true });
+      const generated = generator(seed, { hiddenSubcommands: true, help: true, shared8: true });
       const spec = generated.spec();
       let argNumber = 0;
       const enrich = (command: Subcommand) => {

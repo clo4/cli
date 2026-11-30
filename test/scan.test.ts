@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { readNext } from "../src/completion/resolve.js";
 import { parse, readNames } from "../src/parse.js";
 import type { Arg, Option, Spec, Subcommand } from "../src/types.js";
-import { map, readToken } from "./helpers.js";
+import { map, readToken, usedOptions } from "./helpers.js";
 
 // What each problem the parser finds says.
 const unknownOption = /looks like a flag, but is unknown/;
@@ -30,12 +30,12 @@ test("scan: arg separator", async () => {
 
 test("scan: known option", async () => {
   const spec: Spec = { name: "test", options: [{ name: "--option" }] };
-  expect((await parse(["--option"], spec)).options.options).toEqual(map({ "--option": [] }));
+  expect(usedOptions(await parse(["--option"], spec))).toEqual(map({ "--option": [] }));
 });
 
 test("scan: known option with inline arg", async () => {
   const spec: Spec = { name: "test", options: [{ name: "--option", args: {} }] };
-  expect((await parse(["--option=abc"], spec)).options.options).toEqual(map({ "--option": ["abc"] }));
+  expect(usedOptions(await parse(["--option=abc"], spec))).toEqual(map({ "--option": ["abc"] }));
 });
 
 test("scan: an inline arg for an option without args is rejected", async () => {
@@ -68,11 +68,11 @@ test("scan: posix-noncompliant options with known option", async () => {
     name: "test",
     args: { isVariadic: true },
     parserDirectives: { flagsArePosixNoncompliant: true },
-    options: [{ name: "option", args: { isOptional: true } }],
+    options: [{ name: "-option", args: { isOptional: true } }],
   };
-  const result = await parse(["arg", "option", "option=value"], spec);
+  const result = await parse(["arg", "-option", "-option=value"], spec);
   expect(result.args).toEqual(["arg"]);
-  expect(result.options.options).toEqual(map({ option: ["value"] }));
+  expect(usedOptions(result)).toEqual(map({ "-option": ["value"] }));
 });
 
 test("scan: option arg separators", async () => {
@@ -83,36 +83,19 @@ test("scan: option arg separators", async () => {
       optionArgSeparators: ["=", ":"],
       flagsArePosixNoncompliant: true,
     },
-    options: [{ name: "option", args: { isOptional: true } }],
+    options: [{ name: "-option", args: { isOptional: true } }],
   };
-  const result = await parse(["arg", "option", "option:value"], spec);
+  const result = await parse(["arg", "-option", "-option:value"], spec);
   expect(result.args).toEqual(["arg"]);
-  expect(result.options.options).toEqual(map({ option: ["value"] }));
-});
-
-test("scan: anonymous options", async () => {
-  const spec: Spec = {
-    name: "test",
-    options: [{ name: "-", args: {} }, { name: "+", args: {} }, { name: "-x" }, { name: "-y" }],
-  };
-  expect((await parse(["-123", "+abc", "-xy"], spec)).options.options).toEqual(
-    map({ "-": ["123"], "+": ["abc"], "-x": [], "-y": [] }),
-  );
+  expect(usedOptions(result)).toEqual(map({ "-option": ["value"] }));
 });
 
 test("scan: chained options", async () => {
   const spec: Spec = {
     name: "test",
-    options: [{ name: "-x" }, { name: "-y" }, { name: "-z" }, { name: "+x" }, { name: "+y" }, { name: "+z" }],
+    options: [{ name: "-x" }, { name: "-y" }, { name: "-z" }],
   };
-  expect([...(await parse(["-xyz", "+xyz"], spec)).options.options.keys()]).toEqual([
-    "-x",
-    "-y",
-    "-z",
-    "+x",
-    "+y",
-    "+z",
-  ]);
+  expect([...usedOptions(await parse(["-xyz"], spec)).keys()]).toEqual(["-x", "-y", "-z"]);
 });
 
 test("scan: subcommand", async () => {
@@ -120,7 +103,7 @@ test("scan: subcommand", async () => {
   const spec: Spec = { name: "test", subcommands: [cmd] };
   const result = await parse(["cmd", "--option"], spec);
   expect(result.path).toEqual([spec, cmd]);
-  expect(result.options.options).toEqual(map({ "--option": [] }));
+  expect(usedOptions(result)).toEqual(map({ "--option": [] }));
 });
 
 test("scan: persistent options", async () => {
@@ -131,7 +114,7 @@ test("scan: persistent options", async () => {
   };
   const result = await parse(["cmd", "--option"], spec);
   expect(result.path).toEqual([spec, spec.subcommands![0]]);
-  expect(result.options.options).toEqual(map({ "--option": [] }));
+  expect(usedOptions(result)).toEqual(map({ "--option": [] }));
 });
 
 test("scan: optionsMustPrecedeArguments", async () => {
@@ -142,7 +125,7 @@ test("scan: optionsMustPrecedeArguments", async () => {
     subcommands: [{ name: "cmd", args: { isVariadic: true } }],
   };
   const result = await parse(["cmd", "--option", "arg", "--option"], spec);
-  expect(result.options.options).toEqual(map({ "--option": [] }));
+  expect(usedOptions(result)).toEqual(map({ "--option": [] }));
   expect(result.args).toEqual(["arg", "--option"]);
 });
 
@@ -171,7 +154,7 @@ test("scan: subcommandsMatchUniquePrefix", async () => {
 test("scan: a separate option value belongs to the option", async () => {
   const spec: Spec = { name: "test", args: {}, options: [{ name: "--option", args: {} }] };
   const result = await parse(["--option", "abc", "def"], spec);
-  expect(result.options.options).toEqual(map({ "--option": ["abc"] }));
+  expect(usedOptions(result)).toEqual(map({ "--option": ["abc"] }));
   expect(result.args).toEqual(["def"]);
 });
 
@@ -340,13 +323,12 @@ test("readNext: lists the options the next word can use, with the names that rea
   const all: Option = { name: ["-a", "--all"], isPersistent: true };
   const shadow: Option = { name: "--all", hidden: true };
   const file: Option = { name: "--file", args: {}, requiresSeparator: true };
-  const lone: Option = { name: ["--lone", "build"] };
+  const lone: Option = { name: "--lone" };
   const sub: Subcommand = { name: "sub", options: [shadow, file, lone], subcommands: [{ name: "build" }] };
   const spec: Spec = { name: "test", options: [all], subcommands: [sub] };
   expect((await readNext(spec, ["sub", "--lone"], "")).options()).toEqual([
     { option: shadow, forms: [{ name: "--all", join: null }], used: false },
     { option: file, forms: [{ name: "--file", join: "=" }], used: false },
-    // A subcommand matches "build", so only "--lone" reads as the option.
     { option: lone, forms: [{ name: "--lone", join: null }], used: true },
     // --all refers to the hidden option here, so only -a is left.
     { option: all, forms: [{ name: "-a", join: null }], used: false },
@@ -355,20 +337,15 @@ test("readNext: lists the options the next word can use, with the names that rea
 });
 
 test("readNames: reads names of subcommands the way the parser reads a command line", async () => {
-  const status: Subcommand = { name: "status", isPersistent: true };
   const add: Subcommand = { name: "add" };
   const remote: Subcommand = { name: "remote", subcommands: [add] };
   const open: Subcommand = { name: "open", args: { name: "file" } };
   const leaf: Subcommand = { name: "leaf" };
-  const spec: Spec = { name: "test", subcommands: [status, remote, open, leaf] };
+  const spec: Spec = { name: "test", subcommands: [remote, open, leaf] };
   const at = [spec] as const;
 
-  // An inherited subcommand leads on, as it does in `test leaf status`.
-  expect(await readNames(at, ["leaf", "status"])).toMatchObject({
-    path: [spec, leaf, status],
-    error: null,
-  });
-  expect((await readNames(at, ["leaf"])).subcommands).toEqual([{ command: status, names: ["status"] }]);
+  expect(await readNames(at, ["remote", "add"])).toMatchObject({ path: [spec, remote, add], error: null });
+  expect((await readNames(at, ["remote"])).subcommands).toEqual([add]);
 
   // A name where the command takes arguments, or has no subcommands, ends the names.
   expect(await readNames(at, ["open", "a", "add"])).toEqual({
@@ -392,22 +369,4 @@ test("readNames: reads names of subcommands the way the parser reads a command l
 
   // Reading starts after the last command on the path.
   expect((await readNames([spec, remote], ["add"])).path).toEqual([spec, remote, add]);
-});
-
-test("scan: a persistent subcommand listed at two levels is one subcommand", async () => {
-  const p: Subcommand = { name: "p", isPersistent: true };
-  const spec: Spec = { name: "test", subcommands: [p, { name: "c", subcommands: [p, { name: "d" }] }] };
-  const next = await readNext(spec, ["c", "d"], "");
-  expect(next.subcommands().map(({ command }) => command)).toEqual([p]);
-});
-
-test("scan: a command doesn't inherit a persistent subcommand it lists as its own", async () => {
-  // `d` lists the root's `p` as its own, two levels below the root.
-  const p: Subcommand = { name: "p", isPersistent: true };
-  const spec: Spec = {
-    name: "test",
-    subcommands: [p, { name: "c", subcommands: [{ name: "d", subcommands: [p] }] }],
-  };
-  const next = await readNext(spec, ["c", "d"], "");
-  expect(next.subcommands().map(({ command }) => command)).toEqual([p]);
 });

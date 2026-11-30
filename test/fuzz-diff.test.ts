@@ -25,9 +25,8 @@ import { afterAll, expect, test, vi } from "vitest";
 import * as ours from "../src/index.js";
 import type { Action, ActionInit, Option, OptionArgs, Spec, Subcommand } from "../src/types.js";
 import { TIMEOUT, caseNumbers, caseSeed, report } from "./fuzz/cases.js";
-import { OPTION_NAMES, generator, shrink } from "./fuzz/generate.js";
+import { OPTION_NAMES, generator, shared8, showSpec, shrink } from "./fuzz/generate.js";
 import type { GenerateOptions } from "./fuzz/generate.js";
-import { optionEntries } from "./fuzz/snapshot.js";
 
 // Each case runs several command lines through both versions.
 vi.setConfig({ testTimeout: TIMEOUT * 20 });
@@ -112,11 +111,32 @@ function attempted(fn: () => unknown): unknown {
 }
 
 /**
- * An action that records what it's given: the path, the arguments, every
- * option's values as stored and as `has`, `get`, `all` and `count` give them,
+ * The option `name` means at the last command on `path`, as 8.0 reads it: one
+ * of that command's own, or else the nearest persistent one above. Those are
+ * the names the types of `spec` let an action ask about.
+ */
+function optionAt(path: readonly (Spec | Subcommand)[], name: string): Option | undefined {
+  for (let depth = path.length - 1; depth >= 0; depth--) {
+    const found = list(path[depth].options).filter(
+      (option) => list(option.name).includes(name) && (depth === path.length - 1 || option.isPersistent),
+    );
+    if (found.length > 0) {
+      return found[found.length - 1];
+    }
+  }
+  return undefined;
+}
+
+/**
+ * An action that records what it's given: the path, the arguments, what
+ * `has`, `get`, `all` and `count` give for each option the command can read,
  * and the help of the selected command with and without its description and
  * usage line and with a suggestion. It keeps the name of the action it
  * replaces, which is how a failure shows which action ran.
+ *
+ * 8.0 counts the uses of an option, where 7.0 counted the values of one that
+ * takes them, so for those only whether it counts any is recorded. A flag
+ * has no value to read.
  */
 function recorder(name: string): Action {
   const record = (init: ActionInit): void => {
@@ -136,17 +156,26 @@ function recorder(name: string): Action {
         path: init.path.map((entry) => entry.name),
         args: init.args,
         argSeparatorIndex: init.argSeparatorIndex,
-        options: optionEntries(options instanceof Map ? options : options.options),
         answers:
           options instanceof Map
             ? null
-            : OPTION_NAMES.map((option) => [
-                options.has(option),
-                options.get(option),
-                // Before `all` gave an empty list for an unused option without defaults, it gave undefined.
-                (options.all(option) as string[] | undefined) ?? [],
-                options.count(option),
-              ]),
+            : OPTION_NAMES.flatMap((name) => {
+                const option = optionAt(init.path, name);
+                if (option === undefined) {
+                  return [];
+                }
+                const flag = option.args === undefined;
+                return [
+                  [
+                    name,
+                    options.has(name),
+                    flag ? null : options.get(name),
+                    // Before `all` gave an empty list for an unused option without defaults, it gave undefined.
+                    flag ? null : ((options.all(name) as string[] | undefined) ?? []),
+                    flag ? options.count(name) : options.count(name) > 0,
+                  ],
+                ];
+              }),
         help: [
           {},
           { description: false, didYouMean },
@@ -264,13 +293,6 @@ async function sharedShapes(theirs: Version): Promise<GenerateOptions & { rules:
     args: { name: "a", isOptional: true, default: "d" },
     action: () => {},
   };
-  const persistent: Spec = {
-    name: "x",
-    subcommands: [
-      { name: "a", subcommands: [{ name: "b" }] },
-      { name: "p", isPersistent: true, action: () => {} },
-    ],
-  };
   const hidden: Spec = {
     name: "x",
     parserDirectives: { subcommandsMatchUniquePrefix: true },
@@ -286,11 +308,22 @@ async function sharedShapes(theirs: Version): Promise<GenerateOptions & { rules:
   record(defaults);
   return {
     defaults: (await captured(() => theirs.run(defaults, []))).includes('"args":["d"]'),
-    persistentSubcommands: await reaches(theirs, persistent, ["a", "p"], 3),
     hiddenSubcommands: !(await reaches(theirs, hidden, ["h"], 2)),
     rules: await reaches(theirs, rules, ["--root", "sub", "--x"], 2),
-    sharing: true,
+    shared8: true,
+    like7: true,
   };
+}
+
+/** A deep copy of `value`. Actions stay the same functions. */
+function clone<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map(clone) as T;
+  }
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clone(item)])) as T;
 }
 
 /** A copy of `value` without any `dependsOn` or `exclusiveOn`. Actions stay the same functions. */
@@ -326,7 +359,20 @@ async function compare(
     if ((await differs(spec, input, partial)) === null) {
       continue;
     }
-    const small = await shrink(spec, input, async (s, i) => (await differs(s, i, partial)) !== null);
+    // A smaller spec has to keep the shape both versions read the same way.
+    const shaped = (s: Spec) => {
+      if (!shapes.shared8) {
+        return true;
+      }
+      const copy = clone(s);
+      shared8(copy, [], shapes);
+      return showSpec(copy) === showSpec(s);
+    };
+    const small = await shrink(
+      spec,
+      input,
+      async (s, i) => shaped(s) && (await differs(s, i, partial)) !== null,
+    );
     expect.fail(
       report(
         n,

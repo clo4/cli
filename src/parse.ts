@@ -1,25 +1,44 @@
+/**
+ * The command-line parser. It reads a command line one word at a time, and
+ * the path from the root to the current command is all it keeps of the spec:
+ * each lookup walks the spec there and stops at the first match. The spec
+ * checks make the first match the only one.
+ *
+ * Each rule is decided at the word that has what the rule needs, so the end of
+ * the line only finishes what had to wait for it: the arguments and options
+ * that are missing, and each argument's parser.
+ *
+ * @module
+ */
+
 import type { Action, Arg, CommandPath, Option, OptionArgs, Spec, Subcommand } from "./types.js";
-import { addDefaults, argAt, hasParse, maxArgs, minArgs } from "./args.js";
+import { addDefaults, argAt, hasParse, maxArgs, minArgs, unusedDefaults } from "./args.js";
 import {
+  ambiguousCommand,
+  emptyCommand,
+  excludesOption,
+  incorrectSeparator,
+  missingOption,
+  missingSeparator,
+  optionNames,
   ParseError,
   Problem,
+  requiresOption,
   separatorAfterArguments,
   takesNoArguments,
   tooFewArguments,
   tooFewOptionArguments,
   tooManyArguments,
   tooManyRepetitions,
+  unknownCommand,
   unknownOption,
 } from "./errors.js";
-import type { ErrorContext } from "./errors.js";
-import { anyName, CommandScope, exactName } from "./scope.js";
-import type { Directives, LiveSubcommand, SubcommandMatching } from "./scope.js";
-import { optionsIn, separatorProblem } from "./forms.js";
-import type { OptionForm } from "./forms.js";
-import { addValue, endUse, OptionUses } from "./uses.js";
-import type { Use } from "./uses.js";
+import type { DidYouMean, ErrorContext } from "./errors.js";
 import { parseValues } from "./values.js";
 import type { ValueList } from "./values.js";
+import { asArray } from "./util.js";
+
+type Command = Spec | Subcommand;
 
 export interface ParseResult {
   /** The positional arguments: each one a string, or what its parser gave. */
@@ -36,27 +55,267 @@ export interface ParseResult {
   action: Action | undefined;
 }
 
+/** The parser directives in effect at a command, with defaults filled in. */
+export interface Directives {
+  optionArgSeparators: readonly string[];
+  flagsArePosixNoncompliant: boolean;
+  optionsMustPrecedeArguments: boolean;
+  subcommandsMatchUniquePrefix: boolean;
+}
+
+const rootDirectives: Directives = {
+  optionArgSeparators: ["="],
+  flagsArePosixNoncompliant: false,
+  optionsMustPrecedeArguments: false,
+  subcommandsMatchUniquePrefix: false,
+};
+
 /**
- * What the parser read one token of the command line as. It says what the
- * token was read as, and a problem says what's wrong with it. See
- * {@link tokenReader}.
+ * The directives at `command`, below a command where `above` are in effect. A
+ * command inherits each one until it sets it.
  */
+export function directivesOf(command: Command, above: Directives): Directives {
+  const set = command.parserDirectives;
+  if (set === undefined) {
+    return above;
+  }
+  const separators = set.optionArgSeparators;
+  return {
+    // An empty string is no list of separators, which the spec checks report.
+    optionArgSeparators: separators ? asArray<string>(separators) : above.optionArgSeparators,
+    flagsArePosixNoncompliant: set.flagsArePosixNoncompliant ?? above.flagsArePosixNoncompliant,
+    optionsMustPrecedeArguments: set.optionsMustPrecedeArguments ?? above.optionsMustPrecedeArguments,
+    subcommandsMatchUniquePrefix: set.subcommandsMatchUniquePrefix ?? above.subcommandsMatchUniquePrefix,
+  };
+}
+
+/** The directives in effect at the last command on `path`. */
+export function directivesAt(path: readonly Command[]): Directives {
+  let directives = rootDirectives;
+  for (let i = 0; i < path.length; i++) {
+    directives = directivesOf(path[i], directives);
+  }
+  return directives;
+}
+
+/** Whether `name` is one of the names of `item`. */
+function named(item: Option | Subcommand, name: string): boolean {
+  return typeof item.name === "string" ? item.name === name : item.name.includes(name);
+}
+
+/**
+ * The option `name` means at the last command on `path`: one of that
+ * command's own, or else the nearest persistent option above it. In one list,
+ * the later option wins, though the spec checks allow a name only once.
+ */
+export function findOption(path: readonly Command[], name: string): Option | null {
+  const at = path.length - 1;
+  for (let i = at; i >= 0; i--) {
+    const options = path[i].options;
+    if (options === undefined) {
+      continue;
+    }
+    for (let j = options.length - 1; j >= 0; j--) {
+      const option = options[j];
+      if ((i === at || option.isPersistent) && named(option, name)) {
+        return option;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The options that can be used at the last command on `path`: its own options
+ * that aren't persistent, then the persistent options of every command on the
+ * path, from the root down. Help lists them in two sections in that order.
+ */
+export function optionsAt(path: readonly Command[]): { local: Option[]; persistent: Option[] } {
+  const local: Option[] = [];
+  const persistent: Option[] = [];
+  for (let i = 0; i < path.length; i++) {
+    const options = path[i].options;
+    if (options === undefined) {
+      continue;
+    }
+    for (let j = 0; j < options.length; j++) {
+      if (options[j].isPersistent) {
+        persistent.push(options[j]);
+      } else if (i === path.length - 1) {
+        local.push(options[j]);
+      }
+    }
+  }
+  return { local, persistent };
+}
+
+/** The visible subcommands of `command` that `word` starts a name of. */
+function prefixMatches(command: Command, word: string): Subcommand[] {
+  const matches: Subcommand[] = [];
+  const subcommands = command.subcommands;
+  if (word === "" || subcommands === undefined) {
+    return matches;
+  }
+  for (let i = 0; i < subcommands.length; i++) {
+    const subcommand = subcommands[i];
+    if (!subcommand.hidden && asArray(subcommand.name).some((name) => name.startsWith(word))) {
+      matches.push(subcommand);
+    }
+  }
+  return matches;
+}
+
+/**
+ * The subcommand of `command` that `word` names: the first with that exact
+ * name, or with `prefix`, the only visible one whose name `word` starts.
+ */
+export function findCommand(command: Command, word: string, prefix: boolean): Subcommand | null {
+  const subcommands = command.subcommands;
+  if (subcommands === undefined) {
+    return null;
+  }
+  for (let i = 0; i < subcommands.length; i++) {
+    if (named(subcommands[i], word)) {
+      return subcommands[i];
+    }
+  }
+  if (!prefix) {
+    return null;
+  }
+  const matches = prefixMatches(command, word);
+  return matches.length === 1 ? matches[0] : null;
+}
+
+/**
+ * Why `word` names no subcommand of `command`, as an error message and the
+ * names a user could have meant. It's only made for a line with a problem.
+ */
+function unmatched(
+  command: Command,
+  word: string,
+  prefix: boolean,
+): { message: string; didYouMean?: DidYouMean } {
+  if (word === "") {
+    return { message: emptyCommand };
+  }
+  const matches = prefix ? prefixMatches(command, word) : [];
+  if (matches.length > 0) {
+    const possible: string[] = [];
+    for (const match of matches) {
+      for (const name of asArray(match.name)) {
+        if (name.startsWith(word)) {
+          possible.push(name);
+        }
+      }
+    }
+    return { message: ambiguousCommand(word, possible) };
+  }
+  const choices: (readonly string[])[] = [];
+  for (const subcommand of command.subcommands ?? []) {
+    if (!subcommand.hidden) {
+      choices.push(asArray(subcommand.name));
+    }
+  }
+  return { message: unknownCommand(word), didYouMean: { input: word, choices } };
+}
+
+/**
+ * What a command with a `loadSpec` sets: what its parent reads before the
+ * command loads. A parent's help and completion have shown these, so they're
+ * the ones used.
+ */
+export const stubKeys = ["name", "description", "hidden"] as const;
+
+/**
+ * The command the parser carries on with in place of `stub`, once its
+ * `loadSpec` has given `loaded`: everything `loaded` has, under each of the
+ * {@link stubKeys} that `stub` sets. Neither object is changed.
+ */
+export function inPlaceOf(stub: Subcommand, loaded: Subcommand): Subcommand {
+  const whole: Subcommand = { ...loaded, loadSpec: undefined };
+  for (const key of stubKeys) {
+    if (stub[key] !== undefined) {
+      Object.assign(whole, { [key]: stub[key] });
+    }
+  }
+  return whole;
+}
+
+/**
+ * `command`, or the command that stands in its place once its `loadSpec` has
+ * run, as a promise only if the `loadSpec` gives one.
+ */
+export function load(command: Subcommand): Subcommand | Promise<Subcommand> {
+  if (command.loadSpec === undefined) {
+    return command;
+  }
+  const loaded = command.loadSpec();
+  return typeof (loaded as Promise<Subcommand>).then === "function"
+    ? Promise.resolve(loaded).then((whole) => inPlaceOf(command, whole))
+    : inPlaceOf(command, loaded as Subcommand);
+}
+
+/**
+ * `path` with each command that has a `loadSpec` loaded, for a caller that
+ * can't wait, like help. Throws if a `loadSpec` gives a promise.
+ */
+export function loadedPath<P extends readonly [Command, ...Subcommand[]]>(path: P): P {
+  let copy: [Command, ...Subcommand[]] | null = null;
+  for (let i = 1; i < path.length; i++) {
+    const loaded = load(path[i]);
+    if (loaded instanceof Promise) {
+      // Nobody waits for the load, so it mustn't become an unhandled rejection.
+      loaded.catch(() => {});
+      throw new Error(
+        `The command '${asArray(path[i].name)[0]}' isn't loaded, and its loadSpec returned a promise to wait for first`,
+      );
+    }
+    if (loaded !== path[i]) {
+      copy ??= [...path];
+      copy[i] = loaded;
+    }
+  }
+  return (copy ?? path) as unknown as P;
+}
+
+/**
+ * The first separator in `word`, and where it starts: the longer of two that
+ * start at the same place. The separator is "" if there's none.
+ */
+function firstSeparator(word: string, separators: readonly string[]): { at: number; separator: string } {
+  let at = -1;
+  let separator = "";
+  for (let i = 0; i < separators.length; i++) {
+    const candidate = separators[i];
+    const index = word.indexOf(candidate);
+    if (index !== -1 && (at === -1 || index < at || (index === at && candidate.length > separator.length))) {
+      at = index;
+      separator = candidate;
+    }
+  }
+  return { at, separator };
+}
+
+/**
+ * The token of a word written like options: one option, or several chained
+ * short options, in the order used, each with the option its name refers to,
+ * or null if none does.
+ */
+export interface OptionsToken {
+  kind: "options";
+  uses: readonly { readonly option: Option | null; readonly name: string }[];
+  /**
+   * The value the word has after its last option, valid or not: where it
+   * starts, the separator before it, which is "" if there's none, and the
+   * argument it's for, which is undefined if the option takes none.
+   */
+  attached: { start: number; separator: string; arg: Arg | undefined } | null;
+}
+
+/** What the parser reads one word of the command line as. See {@link tokenOf}. */
 export type Token =
   | { kind: "subcommand"; command: Subcommand }
-  /**
-   * One option, or several chained short options, in the order used, each
-   * with the option its name refers to, or null if none does.
-   */
-  | {
-      kind: "options";
-      uses: readonly { readonly option: Option | null; readonly name: string }[];
-      /**
-       * The value the token has after its last use, valid or not: where it
-       * starts, the separator before it, which is "" if there's none, and the
-       * argument it's for, which is undefined if the option takes none.
-       */
-      attached: { start: number; separator: string; arg: Arg | undefined } | null;
-    }
+  | OptionsToken
   /** `--`, the end of options. */
   | { kind: "separator" }
   /** A value of the option before it, for `arg`. */
@@ -64,49 +323,728 @@ export type Token =
   /** A positional argument of the command, for `arg`, or for none if the command has no room for it. */
   | { kind: "argument"; arg: Arg | undefined };
 
-// `--` is the same token every time, made once and shared.
 const separatorToken: Token = Object.freeze({ kind: "separator" });
 
+/** Every use of one option on a line, and the values they gave. */
+interface Uses {
+  values: unknown[];
+  /** Each use the values are from. A use of an option that isn't repeatable replaces the ones before it. */
+  each: Use[];
+}
+
+/** One use of an option: the name it was used by, its word, and where its values are. */
+interface Use {
+  name: string;
+  word: number;
+  /** Where its values start in its option's values. */
+  from: number;
+  /** How many of them were typed. */
+  typed: number;
+  /** Where a value attached to the option's name starts in its word, or -1. */
+  start: number;
+}
+
+/** The last option used, which the next words can be values of. */
+interface Open {
+  option: Option;
+  uses: Uses;
+  use: Use;
+  /** How many values it needs. */
+  needs: number;
+  /** Whether it takes any number of values. */
+  variadic: boolean;
+  /**
+   * Whether it takes values as words of their own: not if it requires a
+   * separator, or once a value has been attached.
+   */
+  separate: boolean;
+}
+
+/** An option used that rules another out: its `exclusiveOn` names it as `name`, and it was first used at `word`. */
+interface Ban {
+  option: Option;
+  name: string;
+  word: number;
+}
+
+/** Until the first argument, which ends subcommands. */
+const START = 0;
+/** After the first argument. */
+const ARGS = 1;
+/** After `--`, or after the first argument where options must precede arguments. Every word is an argument. */
+const REST = 2;
+
+/** A command line, read so far. */
+export interface Line {
+  /** The commands from the root to the current one, each loaded. */
+  path: [Spec, ...Subcommand[]];
+  /** The index of the word that named each command on the path, -1 for the root. */
+  entered: number[];
+  directives: Directives;
+  args: unknown[];
+  /** The index of the word each argument is. */
+  argWords: number[];
+  argSeparatorIndex: number;
+  used: Map<Option, Uses>;
+  open: Open | null;
+  /** {@link START}, {@link ARGS} or {@link REST}. */
+  mode: number;
+  /** The index of the word being read. */
+  word: number;
+  /** The last option action used. */
+  action: Action | undefined;
+  /** Whether an option used has an argument with a parser. */
+  parses: boolean;
+  /** The first word that can't be read the way it's written, like an unknown option. */
+  fatal: Problem | null;
+  /**
+   * The first argument the command has no room for, or the first word that
+   * names no subcommand where one could be. An option action allows them.
+   */
+  extra: Problem | null;
+  /** Each `dependsOn` of the options used, resolved where the option was used. */
+  waiting: { option: Option; name: string; needed: Option | null; word: number }[] | null;
+  /**
+   * The options that the `exclusiveOn` of an option used rules out, resolved
+   * where it was used, and each rule that does.
+   */
+  banned: Map<Option, Ban[]> | null;
+  /** Each rule an option used breaks, because the other option was used too. */
+  excludes: Ban[] | null;
+}
+
+/** The context of a problem at the current command, in the word at index `word`. */
+function context(s: Line, word: number | undefined, start?: number): ErrorContext {
+  return { path: [...s.path], token: word, start };
+}
+
+/** Keep the first word that can't be read, at `word` unless that's the word being read. */
+function fail(s: Line, message: string, word = s.word, start?: number): void {
+  s.fatal ??= new Problem(context(s, word, start), message);
+}
+
+/** A line with nothing read yet. */
+function start(spec: Spec): Line {
+  return {
+    path: [spec],
+    entered: [-1],
+    directives: directivesOf(spec, rootDirectives),
+    args: [],
+    argWords: [],
+    argSeparatorIndex: -1,
+    used: new Map(),
+    open: null,
+    mode: START,
+    word: -1,
+    action: undefined,
+    parses: false,
+    fatal: null,
+    extra: null,
+    waiting: null,
+    banned: null,
+    excludes: null,
+  };
+}
+
+const current = (s: Line): Command => s.path[s.path.length - 1];
+
+/** Whether the open option can take the next word as a value. */
+export function room(s: Line): boolean {
+  const open = s.open;
+  return open !== null && open.separate && (open.use.typed < open.needs || open.variadic);
+}
+
+/** Whether the next word can be an option, which it can't after `--`. */
+export const optionsAllowed = (s: Line): boolean => s.mode !== REST;
+
 /**
- * The last option used, which later words can be values of: its use, and
- * whether it's still taking values. `count` is how many it has taken, `min`
- * how many it needs, and `separateMax` how many it can take as words of their
- * own.
+ * Whether the next word can name a subcommand: not after an argument, and not
+ * while the open option is waiting for a value, even one it can only take
+ * attached. An attached value is its last.
  */
-interface OpenOption {
-  readonly use: Use;
-  taking: boolean;
-  count: number;
-  min: number;
-  separateMax: number;
+export function subcommandsAllowed(s: Line): boolean {
+  const open = s.open;
+  if (s.mode !== START || open === null) {
+    return s.mode === START;
+  }
+  return !room(s) && (open.use.typed >= open.needs || open.use.start !== -1);
 }
 
 /**
- * The state when no option is open. It has no room for a value, so nothing
- * reads its option. It's frozen because every scanner shares it.
+ * How `word` reads as options at the current command, or null if it isn't
+ * written like one. A word written like an option whose first name refers to
+ * no option is still options, with a null option for that name. It changes
+ * nothing.
  */
-const noOpenOption: OpenOption = Object.freeze({
-  use: Object.freeze({
-    option: Object.freeze({ name: "" }),
-    name: "",
-    token: -1,
-    args: undefined,
-    values: [],
-    typed: 0,
-    tokens: [],
-  }),
-  taking: false,
-  count: 0,
-  min: 0,
-  separateMax: 0,
-});
+export function optionsIn(s: Line, word: string): OptionsToken | null {
+  if (word.length < 2 || word.charCodeAt(0) !== 45 /* - */ || s.mode === REST) {
+    return null;
+  }
+  const literal = s.directives.flagsArePosixNoncompliant;
+  if (!literal && word.charCodeAt(1) !== 45) {
+    return shortOptions(s, word);
+  }
+  // `--name` or `--name=value`, or `-name` in literal mode. The separator
+  // that appears first splits it, so the value can contain the others.
+  const { at, separator } = firstSeparator(word, s.directives.optionArgSeparators);
+  const name = separator ? word.slice(0, at) : word;
+  const option = findOption(s.path, name);
+  // In literal mode, a word that names no option is an argument.
+  if (option === null && literal) {
+    return null;
+  }
+  const attached =
+    option !== null && separator
+      ? { start: at + separator.length, separator, arg: argAt(option.args, 0) }
+      : null;
+  return { kind: "options", uses: [{ option, name }], attached };
+}
 
 /**
- * The context of an error at the end of `path`, with a copy of the path, in
- * the token at index `token`. See {@link ErrorContext}.
+ * The token of a word like `-abc`, `-ovalue` or `-o=value`. An option that
+ * takes values takes the rest of the word, after a separator if one follows.
+ * So does an option without values that a separator follows, unless the next
+ * character is an option, so `-v=1` fails like `--verbose=1`.
  */
-function contextAt(path: CommandPath, token?: number, start?: number): ErrorContext {
-  return { path: [...path], token, start };
+function shortOptions(s: Line, word: string): OptionsToken {
+  const separators = s.directives.optionArgSeparators;
+  const uses: { option: Option | null; name: string }[] = [];
+  for (let i = 1; i < word.length; i++) {
+    const name = `-${word[i]}`;
+    const option = findOption(s.path, name);
+    uses.push({ option, name });
+    if (option === null || i === word.length - 1) {
+      continue;
+    }
+    let separator = "";
+    for (let j = 0; j < separators.length; j++) {
+      if (word.startsWith(separators[j], i + 1)) {
+        separator = separators[j];
+        break;
+      }
+    }
+    if (option.args !== undefined || (separator && findOption(s.path, `-${word[i + 1]}`) === null)) {
+      return {
+        kind: "options",
+        uses,
+        attached: { start: i + 1 + separator.length, separator, arg: argAt(option.args, 0) },
+      };
+    }
+  }
+  return { kind: "options", uses, attached: null };
+}
+
+/**
+ * The token `word` is, read next: `--`, options, a value of the open option, a
+ * subcommand, or an argument. It changes nothing, and every word is read as
+ * this says.
+ */
+export function tokenOf(s: Line, word: string): Token {
+  if (s.mode === REST) {
+    return { kind: "argument", arg: argAt(current(s).args, s.args.length) };
+  }
+  if (word === "--") {
+    return separatorToken;
+  }
+  // A word written like an option is one, unless its first name refers to no
+  // option and the open option has room. Then it's a value, like `-5`.
+  const options = optionsIn(s, word);
+  if (options !== null && (options.uses[0].option !== null || !room(s))) {
+    return options;
+  }
+  if (room(s)) {
+    const { option, use } = s.open!;
+    return { kind: "value", option, arg: argAt(option.args, use.typed) };
+  }
+  // The spec checks keep subcommands from being named like options, so a
+  // word is only looked up as a subcommand once it isn't an option.
+  if (subcommandsAllowed(s)) {
+    const command = findCommand(current(s), word, s.directives.subcommandsMatchUniquePrefix);
+    if (command !== null) {
+      return { kind: "subcommand", command };
+    }
+  }
+  return { kind: "argument", arg: argAt(current(s).args, s.args.length) };
+}
+
+/** End the open option's values, and add the defaults of the arguments it left out. */
+function close(s: Line): void {
+  const open = s.open;
+  if (open === null) {
+    return;
+  }
+  s.open = null;
+  const { option, uses, use } = open;
+  if (use.typed < open.needs) {
+    fail(s, tooFewOptionArguments(use.name, minArgs(option.args), maxArgs(option.args)), use.word);
+  } else {
+    addDefaults(uses.values as string[], option.args, use.typed);
+  }
+}
+
+/** Read a use of `option`, named `name`, in the word being read. */
+function useOption(s: Line, option: Option, name: string): void {
+  close(s);
+  const word = s.word;
+  let uses = s.used.get(option);
+  if (uses === undefined) {
+    const by = s.banned?.get(option);
+    if (by !== undefined) {
+      (s.excludes ??= []).push(...by);
+    }
+    if (option.exclusiveOn !== undefined) {
+      exclude(s, option, by);
+    }
+    if (option.dependsOn !== undefined) {
+      for (const needed of option.dependsOn) {
+        // Resolved here, where the names mean what the option means by them.
+        (s.waiting ??= []).push({ option, name: needed, needed: findOption(s.path, needed), word });
+      }
+    }
+    uses = { values: [], each: [] };
+    s.used.set(option, uses);
+  } else if (!option.isRepeatable) {
+    // The last use wins, so a user can override a flag a shell alias sets.
+    uses.values = [];
+    uses.each = [];
+  } else if (typeof option.isRepeatable === "number" && uses.each.length >= option.isRepeatable) {
+    fail(s, tooManyRepetitions);
+  }
+  if (option.action !== undefined) {
+    s.action = option.action;
+  }
+  if (option.args !== undefined) {
+    s.parses ||= hasParse(option.args);
+  }
+  const use: Use = { name, word, from: uses.values.length, typed: 0, start: -1 };
+  uses.each.push(use);
+  s.open = {
+    option,
+    uses,
+    use,
+    needs: minArgs(option.args),
+    variadic: maxArgs(option.args) === Infinity,
+    separate: !option.requiresSeparator,
+  };
+}
+
+/**
+ * Check what `option`'s `exclusiveOn` names, as they resolve here, where it's
+ * first used: one used before it is a problem, and one used after it will be,
+ * so it's ruled out. Each name only needs looking up once, and an option that
+ * isn't exclusive on anything never looks at the rules of the others.
+ *
+ * `by` are the options used before that ruled `option` out. Two options that
+ * name each other are one problem, which the first of them reports.
+ */
+function exclude(s: Line, option: Option, by: readonly Ban[] | undefined): void {
+  let seen: Option[] | null = null;
+  for (const name of option.exclusiveOn!) {
+    const other = findOption(s.path, name);
+    // A second name of the same option is the same rule.
+    if (other === null || seen?.includes(other) || by?.some((ban) => ban.option === other)) {
+      continue;
+    }
+    (seen ??= []).push(other);
+    // An option that excludes itself can't be used at all.
+    if (s.used.has(other) || other === option) {
+      (s.excludes ??= []).push({ option, name, word: s.word });
+    } else {
+      const banned = (s.banned ??= new Map());
+      const bans = banned.get(other);
+      if (bans === undefined) {
+        banned.set(other, [{ option, name, word: s.word }]);
+      } else {
+        bans.push({ option, name, word: s.word });
+      }
+    }
+  }
+}
+
+/** Read the value attached to the open option in `word`, from `start`, after `separator`. */
+function attach(s: Line, word: string, start: number, separator: string): void {
+  const open = s.open!;
+  const { option, use } = open;
+  // It's the only value of this use, so no later word can be one.
+  open.separate = false;
+  if (option.args === undefined) {
+    fail(s, takesNoArguments(use.name), s.word, start);
+    return;
+  }
+  const required = option.requiresSeparator;
+  if (required === true && separator === "") {
+    fail(s, missingSeparator(s.directives.optionArgSeparators[0] ?? "=", use.name));
+  } else if (typeof required === "string" && separator !== required) {
+    fail(s, incorrectSeparator(required, separator));
+  }
+  open.uses.values.push(word.slice(start));
+  use.typed++;
+  use.start = start;
+}
+
+/** Keep the problem of a name that refers to no option, with the names a user could have meant. */
+function unknown(s: Line, name: string): void {
+  if (s.fatal !== null) {
+    return;
+  }
+  const choices: string[][] = [];
+  const { local, persistent } = optionsAt(s.path);
+  for (const option of local.concat(persistent)) {
+    const names = option.hidden
+      ? []
+      : asArray(option.name).filter((each) => findOption(s.path, each) === option);
+    if (names.length > 0) {
+      choices.push(names);
+    }
+  }
+  s.fatal = unknownOption(name, choices, context(s, s.word));
+}
+
+/** Read `word` as an argument. */
+function addArg(s: Line, word: string): void {
+  close(s);
+  const command = current(s);
+  // The first word past the limit. Where a subcommand could be, it's one that didn't match.
+  if (s.extra === null && s.args.length >= maxArgs(command.args)) {
+    if (s.mode === START && command.subcommands?.length) {
+      const { message, didYouMean } = unmatched(command, word, s.directives.subcommandsMatchUniquePrefix);
+      s.extra = new Problem(context(s, s.word), message, didYouMean);
+    } else {
+      s.extra = new Problem(context(s, s.word), tooManyArguments(word));
+    }
+  }
+  s.args.push(word);
+  s.argWords.push(s.word);
+  if (s.mode === START) {
+    s.mode = s.directives.optionsMustPrecedeArguments ? REST : ARGS;
+  }
+}
+
+/**
+ * Read `word` as `token`, which {@link tokenOf} says it is. Returns a promise
+ * if the subcommand it names is loading, which the next word has to wait for.
+ */
+function apply(s: Line, word: string, token: Token): Promise<void> | null {
+  switch (token.kind) {
+    case "value": {
+      const open = s.open!;
+      open.uses.values.push(word);
+      open.use.typed++;
+      return null;
+    }
+    case "argument":
+      addArg(s, word);
+      return null;
+    case "options": {
+      const uses = token.uses;
+      for (let i = 0; i < uses.length; i++) {
+        const { option, name } = uses[i];
+        if (option === null) {
+          unknown(s, name);
+        } else {
+          useOption(s, option, name);
+        }
+      }
+      // Only a known option, the last one used, has a value attached.
+      if (token.attached !== null) {
+        attach(s, word, token.attached.start, token.attached.separator);
+      }
+      return null;
+    }
+    case "separator":
+      close(s);
+      s.mode = REST;
+      if (s.extra === null && s.args.length >= maxArgs(current(s).args)) {
+        s.extra = new Problem(context(s, s.word), separatorAfterArguments);
+      }
+      s.argSeparatorIndex = s.args.length;
+      return null;
+    case "subcommand": {
+      close(s);
+      s.entered.push(s.word);
+      const loaded = load(token.command);
+      if (loaded instanceof Promise) {
+        return loaded.then((command) => enter(s, command));
+      }
+      enter(s, loaded);
+      return null;
+    }
+  }
+}
+
+function enter(s: Line, command: Subcommand): void {
+  s.path.push(command);
+  s.directives = directivesOf(command, s.directives);
+}
+
+/** Read the next word: the token it was read as, and the load to wait for before the word after it, if any. */
+function step(s: Line, word: string): { token: Token; loading: Promise<void> | null } {
+  s.word++;
+  const token = tokenOf(s, word);
+  return { token, loading: apply(s, word, token) };
+}
+
+/**
+ * Read `words` for `spec`. A parse stops at the first word that can't be
+ * read, since what comes after it can't be read with any confidence. A
+ * `lenient` read carries on, the way completion and analysis read a line.
+ * `onToken` is given the token each word was read as.
+ */
+export async function read(
+  spec: Spec,
+  words: readonly string[],
+  lenient = false,
+  onToken?: (token: Token) => void,
+): Promise<Line> {
+  const s = start(spec);
+  for (let i = 0; i < words.length; i++) {
+    const { token, loading } = step(s, words[i]);
+    onToken?.(token);
+    if (s.fatal !== null && !lenient) {
+      break;
+    }
+    if (loading !== null) {
+      await loading;
+    }
+  }
+  return s;
+}
+
+/**
+ * Throw everything that's wrong with the line once it has ended, then run
+ * each argument's parser. Returns what the line was parsed as, or a promise
+ * of it if a parser runs.
+ *
+ * A word that can't be read is reported alone. Otherwise every problem is
+ * reported together, with each value its parser rejected, since they don't
+ * depend on each other. An option with an action, like --help, skips the
+ * checks of what's missing and runs no argument's parser, as long as every
+ * word could be read.
+ */
+export function finish(s: Line): ParseResult | Promise<ParseResult> {
+  if (s.fatal !== null) {
+    throw new ParseError([s.fatal]);
+  }
+  // The open option ends with the line. Too few values for it is reported
+  // with everything else.
+  close(s);
+  const command = current(s);
+  const skips = s.action !== undefined;
+  let problems: Problem[] | null = null;
+  if (!skips) {
+    if (s.extra !== null) {
+      problems = [s.extra];
+    }
+    if (s.args.length < minArgs(command.args)) {
+      (problems ??= []).push(
+        new Problem(
+          context(s, s.entered[s.entered.length - 1]),
+          tooFewArguments(minArgs(command.args), maxArgs(command.args)),
+        ),
+      );
+    }
+  }
+  if (s.fatal !== null) {
+    (problems ??= []).push(s.fatal);
+  }
+  let parses = s.parses || hasParse(command.args);
+  if (!skips) {
+    for (const { option, name, needed, word } of s.waiting ?? []) {
+      if (needed === null || !s.used.has(needed)) {
+        (problems ??= []).push(new Problem(context(s, word), requiresOption(option, name)));
+      }
+    }
+    // In the order of the options that rule each other out.
+    for (const { option, name, word } of s.excludes?.sort((a, b) => a.word - b.word) ?? []) {
+      (problems ??= []).push(new Problem(context(s, word), excludesOption(option, name)));
+    }
+    // The one look at every option in scope, which isn't known until now: a
+    // required option has to have been used, and the defaults of one that
+    // wasn't go through its parser. A missing option is a problem with the
+    // command that defines it.
+    const last = s.path.length - 1;
+    const check = (option: Option, depth: number) => {
+      if (s.used.has(option)) {
+        return;
+      }
+      if (option.isRequired) {
+        (problems ??= []).push(
+          new Problem(context(s, s.entered[depth]), missingOption(asArray(option.name)[0])),
+        );
+      }
+      parses ||= option.args !== undefined && hasParse(option.args);
+    };
+    for (const option of command.options ?? []) {
+      if (!option.isPersistent) {
+        check(option, last);
+      }
+    }
+    for (let depth = 0; depth <= last; depth++) {
+      for (const option of s.path[depth].options ?? []) {
+        if (option.isPersistent) {
+          check(option, depth);
+        }
+      }
+    }
+  }
+  // Defaults are added after the checks, so they never count as typed.
+  const given = s.args.length;
+  addDefaults(s.args as string[], command.args, given);
+  if (!skips && parses) {
+    return parsed(s, problems, given);
+  }
+  if (problems !== null) {
+    throw new ParseError(problems);
+  }
+  return result(s, null);
+}
+
+/**
+ * {@link finish}, for a line with an argument's parser to run. It's a function
+ * of its own so that a parse without one never compiles it.
+ */
+async function parsed(s: Line, problems: Problem[] | null, given: number): Promise<ParseResult> {
+  const command = current(s);
+  const positional: ValueList = {
+    args: command.args,
+    name: null,
+    values: s.args,
+    from: 0,
+    end: s.args.length,
+    typed: given,
+    words: s.argWords,
+    word: -1,
+    start: -1,
+  };
+  // The values of each use, in the order the line used them.
+  const uses: ValueList[] = [];
+  for (const [option, { values, each }] of s.used) {
+    if (option.args === undefined || !hasParse(option.args)) {
+      continue;
+    }
+    for (let i = 0; i < each.length; i++) {
+      const { name, word, from, typed, start } = each[i];
+      const end = i + 1 < each.length ? each[i + 1].from : values.length;
+      uses.push({ args: option.args, name, values, from, end, typed, word, start });
+    }
+  }
+  uses.sort((a, b) => a.word - b.word);
+  // An action reads the defaults of the options that weren't used too.
+  const defaults = new Map<Option, unknown[]>();
+  const unused: ValueList[] = [];
+  const { local, persistent } = optionsAt(s.path);
+  for (const option of local.concat(persistent)) {
+    if (option.args === undefined || !hasParse(option.args) || s.used.has(option) || defaults.has(option)) {
+      continue;
+    }
+    const values = unusedDefaults(option);
+    if (values !== undefined) {
+      defaults.set(option, values);
+      unused.push({
+        args: option.args,
+        name: optionNames(option),
+        values,
+        from: 0,
+        end: values.length,
+        typed: 0,
+        word: -1,
+        start: -1,
+      });
+    }
+  }
+  await parseValues(context(s, undefined), problems, [positional, ...uses, ...unused]);
+  return result(s, defaults);
+}
+
+function result(s: Line, defaults: ReadonlyMap<Option, unknown[]> | null): ParseResult {
+  return {
+    path: s.path,
+    action: s.action ?? current(s).action,
+    args: s.args,
+    argSeparatorIndex: s.argSeparatorIndex,
+    options: reader(s, defaults),
+  };
+}
+
+/**
+ * The options used, as an action reads them. A name means what it means at
+ * the selected command, which is what the types of `spec` let an action ask
+ * for: one of the command's own options, or a persistent one above it.
+ * `defaults` has what the defaults of each unused option parsed to, if an
+ * argument's parser ran. Each function is a property of its own, so an action
+ * can take one off and call it alone.
+ */
+export function reader(s: Line, defaults: ReadonlyMap<Option, unknown[]> | null): OptionArgs<unknown> {
+  const { path, used } = s;
+  const all = (name: string): unknown[] => {
+    const option = findOption(path, name);
+    if (option === null) {
+      return [];
+    }
+    return used.get(option)?.values ?? defaults?.get(option) ?? unusedDefaults(option) ?? [];
+  };
+  return {
+    has: (name) => {
+      const option = findOption(path, name);
+      return option !== null && used.has(option);
+    },
+    // The spec's types, or the caller, say what each value is. See `OptionArgs`.
+    get: ((name: string) => all(name)[0]) as OptionArgs<unknown>["get"],
+    all: all as OptionArgs<unknown>["all"],
+    count: (name) => {
+      const option = findOption(path, name);
+      return option === null ? 0 : (used.get(option)?.each.length ?? 0);
+    },
+  };
+}
+
+/**
+ * Parse `input` for `spec`. Resolves to what the action gets, or rejects with
+ * a `ParseError` of everything wrong with the line.
+ */
+export async function parse(input: readonly string[], spec: Spec): Promise<ParseResult> {
+  return finish(await read(spec, input));
+}
+
+/** Reads a command line one word at a time. See {@link tokenReader}. */
+export interface TokenReader {
+  /** Read the next word, and resolve to the token it is, once the command before it has loaded. */
+  read(word: string): Promise<Token>;
+  /** The token {@link read} would read `word` as, without reading it. */
+  peek(word: string): Promise<Token>;
+  /** End the line, and resolve to what it was parsed as, like {@link parse}. */
+  finish(): Promise<ParseResult>;
+}
+
+/**
+ * Start reading a command line for `spec`, to say what each word is read as
+ * in turn. A word that's wrong doesn't stop it, and
+ * {@link TokenReader.finish} reports the problem.
+ */
+export function tokenReader(spec: Spec): TokenReader {
+  const s = start(spec);
+  let loading: Promise<void> | null = null;
+  const settle = async () => {
+    const pending = loading;
+    loading = null;
+    await pending;
+  };
+  return {
+    async read(word) {
+      await settle();
+      const next = step(s, word);
+      loading = next.loading;
+      return next.token;
+    },
+    async peek(word) {
+      await settle();
+      return tokenOf(s, word);
+    },
+    async finish() {
+      await settle();
+      return finish(s);
+    },
+  };
 }
 
 /** Where names read as subcommands lead. See {@link readNames}. */
@@ -115,510 +1053,37 @@ export interface NamesRead {
   path: CommandPath;
   /** The problem the parser reports if a name is an unknown or ambiguous command. */
   error: Problem | null;
-  /**
-   * The subcommands the next name can lead to, hidden ones included, each
-   * with the names that still refer to it. Empty once the names have ended.
-   */
-  subcommands: readonly LiveSubcommand[];
-}
-
-/** Reads a command line one word at a time. See {@link tokenReader}. */
-export interface TokenReader {
-  /**
-   * Read the next word of the line, and resolve to the token it is, once the
-   * command the word before it entered has loaded.
-   */
-  read(word: string): Promise<Token>;
-  /** The token {@link read} would read `word` as, without reading it. */
-  peek(word: string): Promise<Token>;
-  /**
-   * End the line, and resolve to what it was parsed as, like {@link parse}.
-   * Rejects with what {@link parse} would throw for the words read.
-   */
-  finish(): Promise<ParseResult>;
-}
-
-/**
- * The state of reading one command line, one word at a time. The scope says
- * what a name is at the current command, and this is the only code that
- * decides the token each word is and keeps what that changes. A
- * read never throws: it skips whatever is invalid and keeps going, so
- * {@link readNext} can still read a line that's wrong at the moment. A
- * scanner that reports keeps the first problem it finds for {@link parse} to
- * throw.
- */
-export class Scanner {
-  protected readonly args: string[] = [];
-  // The index of the token each argument came from.
-  private readonly argTokens: number[] = [];
-  // The index of the token being read, and of the token that named each
-  // command on the path, -1 for the program's name.
-  private at = -1;
-  private readonly entered: number[] = [-1];
-  // The options used, and what an action reads for each name.
-  protected readonly optionUses = new OptionUses();
-  protected argSeparatorIndex = -1;
-
-  // What the current command allows, and the commands from the root to it.
-  protected readonly scope: CommandScope<Spec>;
-  protected readonly directives: Directives;
-
-  private hasFoundArg = false;
-  // Whether the next word can be an option. It can't after `--`, or after
-  // the first argument when the command's options must precede arguments.
-  protected optionsAllowed = true;
-
-  // The last option used. While it has room, a word that isn't an option or
-  // `--` becomes its value. A subcommand's exact name ends it unless a value
-  // is required. `useOption` sets it, and `--` or a subcommand closes it.
-  protected open: OpenOption = noOpenOption;
-
-  // The first word that can't be read the way it's written, like an unknown
-  // option or a value an option doesn't take. `parse` stops there.
-  problem: Problem | null = null;
-
-  // The load of the command just entered, if its `loadSpec` returned a
-  // promise. Nothing can be read until it settles, so `settle` waits for it
-  // before the next word.
-  private pending: Promise<void> | null = null;
-
-  // The first argument past the command's limit, and the first name of a
-  // subcommand that didn't match. They're only errors once the whole line is
-  // read, because an option action like --help allows them. A name that
-  // didn't match always comes before an argument past the limit.
-  private tooManyArgs: Problem | null = null;
-  private unmatched: Problem | null = null;
-
-  /**
-   * Whether the scanner keeps the line's problems, to report them. A read that
-   * only asks what each word is, like completion's, doesn't describe them.
-   */
-  private readonly reports: boolean;
-
-  constructor(spec: Spec, reports: boolean) {
-    this.scope = new CommandScope(spec);
-    this.directives = this.scope.directives;
-    this.reports = reports;
-  }
-
-  /**
-   * Read each of `words` in turn, waiting after each one for the command it
-   * entered to load. A scanner that reports throws the first problem as soon
-   * as it's found.
-   */
-  async readAll(words: readonly string[]): Promise<void> {
-    for (let i = 0; i < words.length; i++) {
-      this.read(words[i]);
-      if (this.problem) {
-        throw new ParseError([this.problem]);
-      }
-      if (this.pending) {
-        await this.settle();
-      }
-    }
-  }
-
-  /**
-   * Wait for the command the last word entered to load, so the next word
-   * can be read. It's a method of its own so that a cold parse that waits for
-   * nothing doesn't compile it.
-   */
-  async settle(): Promise<void> {
-    const pending = this.pending;
-    this.pending = null;
-    await pending;
-  }
-
-  // A copy of the path, since reading carries on after a problem and can
-  // enter a subcommand before the error is made.
-  private ctx(token = this.at, start?: number): ErrorContext {
-    return contextAt(this.scope.path, token, start);
-  }
-
-  /**
-   * Keep the problem `message` describes if it's the first and the scanner
-   * reports. It's in the word being read unless `token` says otherwise.
-   */
-  private fail(message: string, token = this.at, start?: number): void {
-    if (this.reports) {
-      this.problem ??= new Problem(this.ctx(token, start), message);
-    }
-  }
-
-  /** Keep the first argument the command has no room for, like {@link fail}. */
-  private failArgs(message: string): void {
-    if (this.reports) {
-      this.tooManyArgs ??= new Problem(this.ctx(), message);
-    }
-  }
-
-  private unknownOption(option: string): void {
-    if (this.reports) {
-      this.problem ??= unknownOption(option, this.scope.suggestionNames(), this.ctx());
-    }
-  }
-
-  // Every word except an option's value, or an unknown option, ends the
-  // previous option.
-  private endOption(): void {
-    const open = this.open;
-    if (open.taking) {
-      open.taking = false;
-      if (!endUse(open.use)) {
-        this.failTooFewValues();
-      }
-    }
-  }
-
-  /**
-   * Keep the problem of an open option given too few values, like
-   * {@link fail}. It's a method of its own so that a cold parse where every
-   * option gets its values doesn't compile it.
-   */
-  private failTooFewValues(): void {
-    const { name, option, token } = this.open.use;
-    this.fail(tooFewOptionArguments(name, minArgs(option.args), maxArgs(option.args)), token);
-  }
-
-  private useOption(option: Option, name: string): void {
-    this.endOption();
-    if (option.isRepeatable && this.optionUses.atLimit(option)) {
-      this.fail(tooManyRepetitions);
-    }
-    const use = this.optionUses.add(option, name, this.at, this.scope);
-    const max = maxArgs(option.args);
-    this.open = {
-      use,
-      taking: max > 0,
-      count: 0,
-      min: minArgs(option.args),
-      // Options that require a separator only take attached values.
-      separateMax: option.requiresSeparator ? 0 : max,
-    };
-  }
-
-  /**
-   * Add the value attached to the open option's word after `separator`,
-   * starting at `start`. It's the option's only value, so no later word can
-   * be one. The option accepts it if it takes values and `separator` is one
-   * it can be written with. Otherwise the value is kept as a problem.
-   */
-  private addAttachedValue(word: string, start: number, separator: string): void {
-    const open = this.open;
-    const { option, name } = open.use;
-    open.count += 1;
-    open.min = open.separateMax = 0;
-    if (!open.taking) {
-      this.fail(takesNoArguments(name), this.at, start);
-      return;
-    }
-    const problem = separatorProblem(option, name, separator, this.directives);
-    if (problem) {
-      this.fail(problem);
-    }
-    addValue(open.use, word.slice(start), this.at, start);
-  }
-
-  /** Read `--`. Every word after it is an argument. */
-  private argSeparator(): void {
-    this.endOption();
-    this.open = noOpenOption;
-    this.optionsAllowed = false;
-    // A command that requires a subcommand allows `--` alone, and reports
-    // any argument after it.
-    const command = this.scope.command;
-    if (this.args.length >= this.scope.argsLimit && !command.requiresSubcommand) {
-      this.failArgs(separatorAfterArguments);
-    }
-    this.argSeparatorIndex = this.args.length;
-  }
-
-  /**
-   * How the next word can name a subcommand, its own or an inherited one, or
-   * null if it can't. It can't once an argument is found, or while the open
-   * option needs the next word as its value. A required or variadic option
-   * value takes priority over a subcommand. A short optional value could be a
-   * prefix of a subcommand's name, so only an exact name can end an option
-   * that still has room.
-   */
-  protected get subcommandMatching(): SubcommandMatching | null {
-    if (this.hasFoundArg || !this.scope.hasSubcommands) {
-      return null;
-    }
-    const open = this.open;
-    const hasRoom = open.count < open.separateMax;
-    if (open.count < open.min || (hasRoom && open.separateMax === Infinity)) {
-      return null;
-    }
-    return hasRoom ? exactName : anyName;
-  }
-
-  /**
-   * Throw everything that's wrong with the finished command line, then run
-   * each argument's parser. Returns what the line was parsed as, or a promise
-   * of it if one of them gave a promise. Only call this when there's no {@link problem}.
-   *
-   * The checks here don't depend on each other, so every one that fails is
-   * reported, with each value its parser rejected.
-   */
-  finish(): ParseResult | Promise<ParseResult> {
-    // An option with an action, like --help, works however the rest of the
-    // command line is wrong, as long as every word could be read. So does the
-    // usage a command shows when no subcommand is named.
-    const command = this.scope.command;
-    const showsUsage = command.requiresSubcommand && !command.action && this.args.length === 0;
-    const skipsChecks = this.optionUses.action !== undefined || showsUsage;
-    let problems: Problem[] | null = null;
-    const extra = this.unmatched ?? this.tooManyArgs;
-    if (!skipsChecks && extra) {
-      problems = [extra];
-    }
-    if (!skipsChecks && this.args.length < this.scope.argsMin) {
-      (problems ??= []).push(
-        new Problem(
-          this.ctx(this.entered[this.entered.length - 1]),
-          tooFewArguments(this.scope.argsMin, this.scope.argsMax),
-        ),
-      );
-    }
-    this.endOption();
-    if (this.problem) {
-      (problems ??= []).push(this.problem);
-    }
-    if (!skipsChecks) {
-      problems = this.optionUses.problems(this.scope, this.entered, problems);
-    }
-    // Defaults are added after the checks, so they never count as typed.
-    const given = this.args.length;
-    if (!command.requiresSubcommand) {
-      addDefaults(this.args, command.args, given);
-    }
-    // No argument's parser runs for an option action, which reads what was typed.
-    if (!skipsChecks && (this.scope.hasParse || hasParse(command.args) || this.optionUses.parses)) {
-      return this.parsed(problems, given);
-    }
-    if (problems) {
-      throw new ParseError(problems);
-    }
-    return this.result();
-  }
-
-  /**
-   * {@link finish}, for a command line with an argument's parser to run. It's a method
-   * of its own so that a cold parse without one doesn't compile it.
-   */
-  private async parsed(problems: Problem[] | null, typed: number): Promise<ParseResult> {
-    const args: ValueList = {
-      args: this.scope.command.args,
-      name: null,
-      values: this.args,
-      typed,
-      tokens: this.argTokens,
-    };
-    await parseValues(this.ctx(), problems, [args, ...this.optionUses.toParse(this.scope)]);
-    return this.result();
-  }
-
-  private result(): ParseResult {
-    return {
-      path: this.scope.path,
-      action: this.optionUses.action ?? this.scope.command.action,
-      args: this.args,
-      argSeparatorIndex: this.argSeparatorIndex,
-      options: this.optionUses.reader(this.scope),
-    };
-  }
-
-  /**
-   * The token `word` is, read next: `--`, a subcommand, options, a value of
-   * the open option, or an argument. It changes nothing, so a peek and a
-   * {@link read} decide the same way.
-   */
-  peek(word: string): Token {
-    // Every word after `--` is an argument.
-    if (this.argSeparatorIndex !== -1) {
-      return this.argument();
-    }
-    // "--" disables option & subcommand parsing, so it's checked first.
-    // Once options must stop, it's an argument like any other word.
-    if (word === "--" && this.optionsAllowed) {
-      return separatorToken;
-    }
-    // A subcommand wins over an option.
-    const matching = this.subcommandMatching;
-    const command = matching && this.scope.subcommand(word, matching);
-    if (command) {
-      return { kind: "subcommand", command };
-    }
-    const options = this.optionsAllowed ? optionsIn(word, this.scope) : null;
-    // Whether the open option can take this word as a value.
-    const open = this.open;
-    const hasRoom = open.count < open.separateMax;
-    // A word written like an option is one, unless its first name refers to
-    // no option and the open option has room. Then it's a value, like `-5`.
-    if (options && (options.uses[0].option || !hasRoom)) {
-      return options;
-    }
-    // The word isn't `--`, a subcommand or an option. It's a value of the
-    // open option if that has room. Only an option that takes separate words
-    // has room, so the value needs no separator check.
-    return hasRoom
-      ? { kind: "value", option: open.use.option, arg: argAt(open.use.args, open.count) }
-      : this.argument();
-  }
-
-  /** The token of an argument read next. */
-  private argument(): Token {
-    return { kind: "argument", arg: argAt(this.scope.command.args, this.args.length) };
-  }
-
-  /**
-   * Read `word`, and return the token it is. A subcommand it names is loaded;
-   * {@link settle} before the next word.
-   */
-  read(word: string): Token {
-    this.at++;
-    const token = this.peek(word);
-    const kind = token.kind;
-    if (kind === "value") {
-      this.open.count += 1;
-      addValue(this.open.use, word, this.at);
-    } else if (kind === "subcommand") {
-      this.endOption();
-      this.open = noOpenOption;
-      this.entered.push(this.at);
-      this.pending = this.scope.enter(token.command);
-    } else if (kind === "options") {
-      const uses = token.uses;
-      for (let i = 0; i < uses.length; i++) {
-        const { option, name } = uses[i];
-        if (option) {
-          this.useOption(option, name);
-        } else {
-          this.unknownOption(name);
-        }
-      }
-      // Only a known option, the last one used, has a value attached.
-      const value = token.attached;
-      if (value !== null) {
-        this.addAttachedValue(word, value.start, value.separator);
-      }
-    } else if (kind === "separator") {
-      this.argSeparator();
-    } else {
-      this.readArgument(word);
-    }
-    return token;
-  }
-
-  /** Read `word` as an argument. */
-  private readArgument(word: string): void {
-    if (this.argSeparatorIndex === -1) {
-      // An argument before `--` stops later words from being subcommands.
-      // Where a subcommand could be, a word the command has no room for is
-      // a subcommand that didn't match.
-      const subcommands = this.subcommandMatching;
-      if (subcommands && this.args.length >= this.scope.argsLimit) {
-        this.failUnmatched(word, subcommands.exactOnly);
-      }
-      this.hasFoundArg = true;
-      // No subcommand follows an argument, so the directives can't change after this.
-      if (this.directives.optionsMustPrecedeArguments) {
-        this.optionsAllowed = false;
-      }
-    }
-    this.endOption();
-    if (this.args.length >= this.scope.argsLimit) {
-      this.failArgs(tooManyArguments(word));
-    }
-    this.args.push(word);
-    this.argTokens.push(this.at);
-  }
-
-  /**
-   * Keep why `word` names no subcommand, if it's the first, the scanner
-   * reports, and the current command has subcommands of its own or requires
-   * one.
-   */
-  private failUnmatched(word: string, exactOnly: boolean): void {
-    const command = this.scope.command;
-    if (this.reports && !this.unmatched && (command.subcommands?.length || command.requiresSubcommand)) {
-      const { message, didYouMean } = this.scope.unmatched(word, exactOnly);
-      this.unmatched = new Problem(this.ctx(), message, didYouMean);
-    }
-  }
-
-  /**
-   * See {@link readNames}. Call it on a new scanner for the root of `path`.
-   */
-  async readNames(path: CommandPath, names: readonly string[]): Promise<NamesRead> {
-    for (let i = 1; i < path.length; i++) {
-      // The parser entered these on the way here, so they're loaded.
-      this.scope.enterNow(path[i]);
-    }
-    // The names are arguments of the command they follow, so none is an option.
-    this.optionsAllowed = false;
-    for (let i = 0; i < names.length; i++) {
-      if (this.read(names[i]).kind !== "subcommand") {
-        // Where the command has no subcommands of its own, the parser reports
-        // a name it has no room for as too many arguments. Reading just ends.
-        return { path: this.scope.path, error: this.unmatched, subcommands: [] };
-      }
-      if (this.pending) {
-        await this.settle();
-      }
-    }
-    return { path: this.scope.path, error: null, subcommands: this.scope.subcommands() };
-  }
-}
-
-/**
- * Start reading a command line for `spec`, to say what each word is read as
- * in turn. A word that's wrong doesn't stop it: it keeps reading, the way
- * {@link readNext} does, and {@link TokenReader.finish} reports the problem.
- */
-export function tokenReader(spec: Spec): TokenReader {
-  const s = new Scanner(spec, true);
-  return {
-    async read(word) {
-      await s.settle();
-      return s.read(word);
-    },
-    async peek(word) {
-      await s.settle();
-      return s.peek(word);
-    },
-    async finish() {
-      await s.settle();
-      if (s.problem) {
-        throw new ParseError([s.problem]);
-      }
-      return s.finish();
-    },
-  };
+  /** The subcommands the next name can lead to, hidden ones included. Empty once the names have ended. */
+  subcommands: readonly Subcommand[];
 }
 
 /**
  * Read `names` after the last command on `path` as names of subcommands, the
- * way the parser reads a word where no option can be. Each name that names
- * a subcommand enters it, and the names end at the first one that doesn't.
- * That name is an error where the parser reports it as an unknown or
- * ambiguous command. Otherwise it's an argument, and the names after it are
- * ignored. Every command on `path` must be loaded.
+ * way the parser reads a word where no option can be. Each name that names a
+ * subcommand enters it, and the names end at the first one that doesn't. That
+ * name is an error where the parser reports it as an unknown or ambiguous
+ * command: where the command has subcommands and takes no arguments.
+ * Otherwise it's an argument, and the names after it are ignored. Every
+ * command on `path` must be loaded.
  */
-export function readNames(path: CommandPath, names: readonly string[]): Promise<NamesRead> {
-  return new Scanner(path[0], true).readNames(path, names);
-}
-
-/**
- * Parse the input words using the given CLI spec.
- *
- * This resolves to a `ParseResult`, which contains the array of subcommands
- * used, the provided options, the arguments, and the action to run. If
- * parsing fails, the promise rejects.
- */
-export async function parse(input: readonly string[], spec: Spec): Promise<ParseResult> {
-  const s = new Scanner(spec, true);
-  await s.readAll(input);
-  return s.finish();
+export async function readNames(path: CommandPath, names: readonly string[]): Promise<NamesRead> {
+  const commands = [...path] as [Spec, ...Subcommand[]];
+  let directives = directivesAt(commands);
+  for (const name of names) {
+    const command = commands[commands.length - 1];
+    const prefix = directives.subcommandsMatchUniquePrefix;
+    const next = findCommand(command, name, prefix);
+    if (next === null) {
+      let error: Problem | null = null;
+      if (command.subcommands?.length && maxArgs(command.args) === 0) {
+        const { message, didYouMean } = unmatched(command, name, prefix);
+        error = new Problem({ path: [...commands] }, message, didYouMean);
+      }
+      return { path: commands, error, subcommands: [] };
+    }
+    const loaded = await load(next);
+    commands.push(loaded);
+    directives = directivesOf(loaded, directives);
+  }
+  return { path: commands, error: null, subcommands: commands[commands.length - 1].subcommands ?? [] };
 }

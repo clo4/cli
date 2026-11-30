@@ -1,15 +1,14 @@
 import type { Action, ActionInit, Arg, CommandPath, Option, NonEmptyArray, Subcommand } from "./types.js";
 import type { Suggestion } from "./completion/types.js";
 import { closestChoice } from "./closest.js";
-import { CommandScope } from "./scope.js";
-import type { LiveOption, LiveSubcommand } from "./scope.js";
+import { formsOf } from "./forms.js";
 import type { OptionForm } from "./forms.js";
 import type { DidYouMean, Problem } from "./errors.js";
-import { readNames } from "./parse.js";
+import { directivesAt, findOption, loadedPath, optionsAt, readNames } from "./parse.js";
 import type { NamesRead } from "./parse.js";
 import { describeParser } from "./description.js";
 import { argName, leadingDefaults } from "./args.js";
-import { asArray, print, printError, singleOrArray } from "./util.js";
+import { asArray, print, printError } from "./util.js";
 
 // Help uses plain loops instead of array callbacks. V8 compiles each function
 // the first time it's called, and a CLI prints help at most once a run, so
@@ -95,8 +94,7 @@ export const usage: Action = ({ help }) => {
  * It reads the names the way the parser reads them in place of `help`. The
  * first name that isn't a subcommand ends the names, so `cli help completion
  * zsh` prints the help of `completion`. Help reports that name as an unknown
- * command where the parser would. Add `{ ...helpCommand, isPersistent: true }`
- * instead to make `cli a b help` work too.
+ * command where the parser would.
  */
 export const helpCommand: Subcommand = {
   name: "help",
@@ -108,10 +106,9 @@ export const helpCommand: Subcommand = {
     // The names the parser would read next in place of `help`.
     async suggest({ path, args }) {
       const suggestions: Suggestion[] = [];
-      for (const { command, names } of (await helpNames(path, args)).subcommands) {
-        const name = singleOrArray(names);
-        if (!command.hidden && name !== undefined) {
-          suggestions.push({ name, description: command.description });
+      for (const command of (await helpNames(path, args)).subcommands) {
+        if (!command.hidden) {
+          suggestions.push({ name: command.name, description: command.description });
         }
       }
       return suggestions;
@@ -124,30 +121,10 @@ export const helpCommand: Subcommand = {
 
 /**
  * Where `names`, the arguments of the help command that ends `path`, lead:
- * the parser reads them in place of `help`. An inherited copy of help ends
- * them, since `cli help a help` is `cli a help`, and isn't a name they can
- * lead on to.
+ * the parser reads them in place of `help`.
  */
-export async function helpNames(path: CommandPath, names: readonly string[]): Promise<NamesRead> {
-  const [root, ...below] = path;
-  const help = below[below.length - 1];
-  const read = await readNames([root, ...below.slice(0, -1)], names);
-  const [, ...entered] = read.path;
-  for (let i = below.length - 1; i < entered.length; i++) {
-    if (entered[i] === help && !read.path[i].subcommands?.includes(help)) {
-      return { path: [root, ...entered.slice(0, i)], error: null, subcommands: [] };
-    }
-  }
-  if (read.path[read.path.length - 1].subcommands?.includes(help)) {
-    return read;
-  }
-  const next: LiveSubcommand[] = [];
-  for (let i = 0; i < read.subcommands.length; i++) {
-    if (read.subcommands[i].command !== help) {
-      next.push(read.subcommands[i]);
-    }
-  }
-  return { ...read, subcommands: next };
+export function helpNames(path: CommandPath, names: readonly string[]): Promise<NamesRead> {
+  return readNames(path.slice(0, -1) as unknown as CommandPath, names);
 }
 
 /** Print the help of the command the help command's names led to, or the error they ended in. */
@@ -189,17 +166,16 @@ function helpText(
   showUsage: boolean,
   didYouMean: DidYouMean | undefined,
 ): string {
-  // The scope loads any command on the path that isn't loaded yet, so the
-  // command is read from the scope.
-  const scope = CommandScope.at(commands);
-  const command = scope.command;
+  // A command on the path that isn't loaded yet is loaded first.
+  const path = loadedPath(commands);
+  const command = path[path.length - 1];
 
   const commandsSection = command.subcommands ? subcommandRows(command.subcommands) : "";
 
   let flagsSection = "";
   let globalFlagsSection = "";
   let required = "";
-  let { local, persistent } = scope.visible();
+  let { local, persistent } = visibleOptions(path);
   if (local.length > 0 || persistent.length > 0) {
     // A command without parents or subcommands has no global flags to set
     // apart, so all its flags are listed in the order it defines them. Without
@@ -244,9 +220,7 @@ function helpText(
     if (flagsSection !== "" || globalFlagsSection !== "") {
       usage += " [flags]";
     }
-    if (command.requiresSubcommand) {
-      usage += " <command>";
-    } else if (command.args !== undefined) {
+    if (command.args !== undefined) {
       const args = asArray(command.args);
       if (args.length > 0) {
         usage += ` ${summarizeArguments(args)}`;
@@ -255,7 +229,7 @@ function helpText(
   }
 
   const argumentsSection =
-    command.requiresSubcommand || command.args === undefined || !hasArgumentDetails(command.args)
+    command.args === undefined || !hasArgumentDetails(command.args)
       ? ""
       : argumentRows(asArray(command.args));
 
@@ -305,6 +279,37 @@ function subcommandRows(subcommands: readonly Subcommand[]): string {
     }
   }
   return names.length > 0 ? rows("Commands:", names, descriptions, true) : "";
+}
+
+/** An option help lists, with how each name that still refers to it is written. */
+interface LiveOption {
+  option: Option;
+  forms: OptionForm[];
+}
+
+/**
+ * The options a user can see at the last command on `path`, as
+ * {@link optionsAt} groups them, each with the forms of its names. A name
+ * that a command below took from an option above isn't one of its names.
+ */
+function visibleOptions(path: NonEmptyArray<Subcommand>): { local: LiveOption[]; persistent: LiveOption[] } {
+  const directives = directivesAt(path);
+  const live = (options: readonly Option[]) => {
+    const listed: LiveOption[] = [];
+    for (let i = 0; i < options.length; i++) {
+      const option = options[i];
+      if (option.hidden) {
+        continue;
+      }
+      const forms = formsOf(option, directives, (name) => findOption(path, name) === option);
+      if (forms.length > 0) {
+        listed.push({ option, forms });
+      }
+    }
+    return listed;
+  };
+  const { local, persistent } = optionsAt(path);
+  return { local: live(local), persistent: live(persistent) };
 }
 
 /**

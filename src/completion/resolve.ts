@@ -1,11 +1,27 @@
-/** Completion reads the shared token scanner without parsing argument values. */
-import type { Arg, Option, OptionArgs, Spec } from "../types.js";
+/** What the word being completed can be, as the parser reads the line before it. */
+import type { Arg, Option, OptionArgs, Spec, Subcommand } from "../types.js";
 import type { SuggestInit } from "./types.js";
-import type { Directives, LiveSubcommand } from "../scope.js";
-import { separatorProblem } from "../forms.js";
-import type { OptionForm } from "../forms.js";
 import { argAt } from "../args.js";
-import { Scanner } from "../parse.js";
+import { formsOf, separatorProblem } from "../forms.js";
+import type { OptionForm } from "../forms.js";
+import {
+  findOption,
+  optionsAllowed,
+  optionsAt,
+  read,
+  reader,
+  room,
+  subcommandsAllowed,
+  tokenOf,
+} from "../parse.js";
+import type { Directives, Line } from "../parse.js";
+import { asArray } from "../util.js";
+
+/** A subcommand the next word can name, and its names. */
+export interface LiveSubcommand {
+  command: Subcommand;
+  names: readonly string[];
+}
 
 /**
  * What the word after a command line can be, as the parser would read it.
@@ -19,11 +35,7 @@ export interface NextToken {
   directives: Readonly<Directives>;
   /** Whether the word can be an option. */
   optionsAllowed: boolean;
-  /**
-   * The subcommands the word can name, hidden ones included, each with the
-   * names that still refer to it. While the open option can still take a
-   * value, only an exact name matches.
-   */
+  /** The subcommands the word can name, hidden ones included. */
   subcommands(): readonly LiveSubcommand[];
   /**
    * The options the word can use, hidden ones included, local options first.
@@ -53,83 +65,95 @@ export interface NextToken {
  */
 export interface UsableOption {
   option: Option;
-  /**
-   * How each name the parser reads as this option here is written. A name
-   * that another option shadows, or that a subcommand matches, isn't one of
-   * them.
-   */
+  /** How each name the parser reads as this option here is written. */
   forms: readonly OptionForm[];
-  /**
-   * Whether the option was used earlier on the line. Options with the same
-   * names count as the same option, like a subcommand's copy of a parent's.
-   */
+  /** Whether the option was used earlier on the line. */
   used: boolean;
 }
 
-class CompletionScanner extends Scanner {
-  /** The options the next word can use. See {@link NextToken.options}. */
-  private usableOptions(): UsableOption[] {
-    const { local, persistent } = this.scope.live(this.subcommandMatching);
-    const usable: UsableOption[] = [];
-    for (const { option, forms } of local.concat(persistent)) {
-      if (!this.optionUses.conflicts(option, this.scope)) {
-        usable.push({ option, forms, used: this.optionUses.has(option) });
-      }
-    }
-    return usable;
+/** Whether using `option` next would go over its repeat limit or break an `exclusiveOn` rule. */
+function conflicts(s: Line, option: Option): boolean {
+  const uses = s.used.get(option);
+  if (
+    uses !== undefined &&
+    typeof option.isRepeatable === "number" &&
+    uses.each.length >= option.isRepeatable
+  ) {
+    return true;
   }
+  if (s.banned?.has(option)) {
+    return true;
+  }
+  for (const name of option.exclusiveOn ?? []) {
+    const excluded = findOption(s.path, name);
+    if (excluded !== null && s.used.has(excluded)) {
+      return true;
+    }
+  }
+  return false;
+}
 
-  /**
-   * What the next word can be, where `partial` is that word as typed so
-   * far. See {@link readNext}. It reads nothing, so the lists it gives are
-   * worked out from the line as it stands when they're asked for.
-   */
-  next(partial: string): NextToken {
-    const { min, separateMax } = this.open;
-    const count = this.open.use.typed;
-    const open = count < separateMax ? this.open.use.option : null;
-    const command = this.scope.command;
-    let attached: NextToken["attached"] = null;
-    let partialIsOption = false;
-    if (partial !== "" && this.optionsAllowed) {
-      const token = this.peek(partial);
-      partialIsOption = token.kind === "options" || token.kind === "separator";
-      if (token.kind === "options" && token.attached) {
-        // Completion offers values only for a value the option accepts there.
-        const { start, separator, arg } = token.attached;
-        const { option, name } = token.uses[token.uses.length - 1];
-        if (option && arg && separatorProblem(option, name, separator, this.directives) === null) {
-          attached = { option, arg, prefix: partial.slice(0, start), value: partial.slice(start) };
-        }
+/** The options the next word can use. See {@link NextToken.options}. */
+function usableOptions(s: Line): UsableOption[] {
+  const usable: UsableOption[] = [];
+  const { local, persistent } = optionsAt(s.path);
+  for (const option of local.concat(persistent)) {
+    const forms = formsOf(option, s.directives, (name) => findOption(s.path, name) === option);
+    if (forms.length > 0 && !conflicts(s, option)) {
+      usable.push({ option, forms, used: s.used.has(option) });
+    }
+  }
+  return usable;
+}
+
+/**
+ * What the next word can be, where `partial` is that word as typed so far.
+ * It reads nothing, so the lists it gives are worked out from the line as it
+ * stands when they're asked for.
+ */
+function next(s: Line, partial: string): NextToken {
+  const open = room(s) ? s.open! : null;
+  const command = s.path[s.path.length - 1];
+  let attached: NextToken["attached"] = null;
+  let partialIsOption = false;
+  if (partial !== "" && optionsAllowed(s)) {
+    const token = tokenOf(s, partial);
+    partialIsOption = token.kind === "options" || token.kind === "separator";
+    if (token.kind === "options" && token.attached) {
+      // Completion offers values only for a value the option accepts there.
+      const { start, separator, arg } = token.attached;
+      const { option, name } = token.uses[token.uses.length - 1];
+      if (option && arg && separatorProblem(option, name, separator, s.directives) === null) {
+        attached = { option, arg, prefix: partial.slice(0, start), value: partial.slice(start) };
       }
     }
-    let subcommands: readonly LiveSubcommand[] | undefined;
-    let options: readonly UsableOption[] | undefined;
-    return {
-      line: {
-        path: this.scope.path,
-        args: this.args,
-        argSeparatorIndex: this.argSeparatorIndex,
-        // The spec's types say what each value is. Here every value is a string.
-        options: this.optionUses.reader(this.scope) as OptionArgs,
-      },
-      directives: this.directives,
-      optionsAllowed: this.optionsAllowed,
-      // Every word after `--` is an argument.
-      subcommands: () =>
-        (subcommands ??=
-          this.argSeparatorIndex === -1 && this.subcommandMatching ? this.scope.subcommands() : []),
-      options: () => (options ??= this.optionsAllowed ? this.usableOptions() : []),
-      value: open && {
-        option: open,
-        arg: argAt(open.args, count),
-        required: count < min,
-      },
-      arg: open ? undefined : argAt(command.args, this.args.length),
-      attached,
-      partialIsOption,
-    };
   }
+  let subcommands: readonly LiveSubcommand[] | undefined;
+  let options: readonly UsableOption[] | undefined;
+  return {
+    line: {
+      path: s.path,
+      args: s.args as string[],
+      argSeparatorIndex: s.argSeparatorIndex,
+      // The spec's types say what each value is. Here every value is a string.
+      options: reader(s, null) as OptionArgs,
+    },
+    directives: s.directives,
+    optionsAllowed: optionsAllowed(s),
+    subcommands: () =>
+      (subcommands ??= subcommandsAllowed(s)
+        ? (command.subcommands ?? []).map((sub) => ({ command: sub, names: asArray(sub.name) }))
+        : []),
+    options: () => (options ??= optionsAllowed(s) ? usableOptions(s) : []),
+    value: open && {
+      option: open.option,
+      arg: argAt(open.option.args, open.use.typed),
+      required: open.use.typed < open.needs,
+    },
+    arg: open ? undefined : argAt(command.args, s.args.length),
+    attached,
+    partialIsOption,
+  };
 }
 
 /**
@@ -139,7 +163,5 @@ class CompletionScanner extends Scanner {
  * an answer. Completion is built on this.
  */
 export async function readNext(spec: Spec, before: readonly string[], partial: string): Promise<NextToken> {
-  const s = new CompletionScanner(spec, false);
-  await s.readAll(before);
-  return s.next(partial);
+  return next(await read(spec, before, true), partial);
 }

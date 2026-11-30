@@ -194,9 +194,9 @@ test("runtime: a POSIX-noncompliant option's attached value completes", async ()
   const spec: Spec = {
     name: "x",
     parserDirectives: { flagsArePosixNoncompliant: true },
-    options: [{ name: "mode", args: { name: "m", suggestions: ["fast", "slow"] } }],
+    options: [{ name: "-mode", args: { name: "m", suggestions: ["fast", "slow"] } }],
   };
-  expect(values(await resolve(spec, [], "mode="))).toEqual(["mode=fast", "mode=slow"]);
+  expect(values(await resolve(spec, [], "-mode="))).toEqual(["-mode=fast", "-mode=slow"]);
 });
 
 test("runtime: an option's later arguments use their own suggestions", async () => {
@@ -321,7 +321,7 @@ test("runtime: a suggester sees the line before the word, not the word", async (
   const spec: Spec = {
     name: "x",
     options: [
-      { name: "--a", args: { name: "a", isOptional: true, suggest: (init) => (seen.push(init), []) } },
+      { name: "--a", args: { name: "a", suggest: (init) => (seen.push(init), []) } },
       { name: "--b", args: { name: "b", default: "fallback" } },
     ],
     subcommands: [{ name: "sub", options: [{ name: "--b", args: { name: "other", default: "inner" } }] }],
@@ -396,16 +396,6 @@ test("runtime: isRepeatable and exclusiveOn filter the option list", async () =>
   expect(used).not.toContain("--a"); // non-repeatable, already present
 });
 
-test("runtime: a subcommand's copy of a used option isn't offered again", async () => {
-  // The parser reads the copy as the same option, because it has the same names.
-  const spec: Spec = {
-    name: "x",
-    options: [{ name: "--x" }],
-    subcommands: [{ name: "sub", options: [{ name: "--x" }, { name: "--y" }] }],
-  };
-  expect(values(await resolve(spec, ["--x", "sub"], ""))).toEqual(["--y"]);
-});
-
 test("runtime: a hidden option isn't offered, but still shadows", async () => {
   const spec: Spec = {
     name: "x",
@@ -413,23 +403,6 @@ test("runtime: a hidden option isn't offered, but still shadows", async () => {
     subcommands: [{ name: "sub", options: [{ name: "--all", hidden: true }] }],
   };
   expect(values(await resolve(spec, ["sub"], ""))).toEqual(["-a"]);
-});
-
-test("runtime: an inherited subcommand is offered by the names nothing nearer takes", async () => {
-  const spec: Spec = {
-    name: "app",
-    subcommands: [
-      { name: "a", subcommands: [{ name: "x" }] },
-      { name: ["x", "y"], isPersistent: true },
-    ],
-  };
-  expect(values(await resolve(spec, ["a"], ""))).toEqual(["x", "y"]);
-  expect((await parse(["a", "x"], spec)).path.map((command) => command.name)).toEqual(["app", "a", "x"]);
-  expect((await parse(["a", "y"], spec)).path.map((command) => command.name)).toEqual([
-    "app",
-    "a",
-    ["x", "y"],
-  ]);
 });
 
 test("runtime: requiresSeparator options are offered in their attached form", async () => {
@@ -457,18 +430,6 @@ test("runtime: a suggestion can be incomplete", async () => {
     args: { name: "host", suggestions: [{ name: "user@", incomplete: true }] },
   };
   expect(await resolve(spec, [], "")).toEqual([{ name: "user@", incomplete: true }]);
-});
-
-test("runtime: an option named '-' or '+' isn't offered until its value is typed", async () => {
-  const spec: Spec = {
-    name: "x",
-    options: [
-      { name: ["-", "--lines"], args: { suggestions: ["10"] } },
-      { name: "+", args: {} },
-    ],
-  };
-  expect(values(await resolve(spec, [], ""))).toEqual(["--lines"]);
-  expect(values(await resolve(spec, [], "-1"))).toContain("-10");
 });
 
 test("runtime: a requiresSeparator option without arguments is offered without the separator", async () => {
@@ -721,17 +682,6 @@ test("runtime: attached option values aren't offered where options can't be used
   expect(values(await resolve(afterArgument, ["arg"], "--mode="))).not.toContain("--mode=debug");
 });
 
-test("runtime: a subcommand's identical repeatable option continues the parent's count", async () => {
-  const verbose = { name: "-v", isRepeatable: 2 } as const;
-  const spec: Spec = {
-    name: "x",
-    options: [verbose],
-    subcommands: [{ name: "sub", options: [{ ...verbose }] }],
-  };
-  expect(values(await resolve(spec, ["sub", "-v"], ""))).toContain("-v");
-  expect(values(await resolve(spec, ["-v", "sub", "-v"], ""))).not.toContain("-v");
-});
-
 test("runtime: an option that another option shadows isn't offered", async () => {
   const spec: Spec = {
     name: "x",
@@ -802,7 +752,7 @@ test("runtime: an attached value only completes after the separator the option r
   expect(values(await resolve(spec, [], "--o:"))).toEqual(["--o:v"]);
 });
 
-test("runtime: an optional option value is offered with what else can come next", async () => {
+test("runtime: an optional option value is offered attached to the option", async () => {
   const spec: Spec = {
     name: "x",
     options: [
@@ -811,7 +761,11 @@ test("runtime: an optional option value is offered with what else can come next"
     ],
     subcommands: [{ name: "build" }],
   };
-  expect(values(await resolve(spec, ["--color"], ""))).toEqual(["always", "build", "--verbose"]);
+  expect(values(await resolve(spec, [], "--color="))).toEqual(["--color=always"]);
+  // The word after the option is never its value.
+  expect(values(await resolve(spec, ["--color"], ""))).toEqual(["build", "--verbose"]);
+  // The option is offered bare, since it's complete without a value.
+  expect(await resolve(spec, [], "--c")).toContainEqual({ name: "--color" });
 });
 
 test("runtime: exclusiveOn on an option used in a parent command hides the option", async () => {
@@ -892,28 +846,6 @@ test("runtime: help offers the subcommands of the command its names lead to", as
 test("runtime: help's subcommand names carry their descriptions", async () => {
   const candidates = await resolve(helpFixture(helpCommand), ["help"], "b");
   expect(candidates).toContainEqual({ name: ["build", "b"], description: "Build inputs" });
-});
-
-test("runtime: a persistent help command offers the subcommands of the command it's used in", async () => {
-  const spec = helpFixture({ ...helpCommand, isPersistent: true });
-  const v = values(await resolve(spec, ["remote", "help"], ""));
-  expect(v).toEqual(expect.arrayContaining(["remove", "rm", "-h", "--help"]));
-  expect(v).not.toContain("build");
-  // Help reads its own name here as the end of the names, so it isn't offered.
-  expect(values(await resolve(spec, ["help", "remote"], ""))).not.toContain("help");
-});
-
-test("runtime: help offers the persistent subcommands the command its names lead to inherits", async () => {
-  const spec: Spec = {
-    name: "demo",
-    subcommands: [
-      { name: "status", description: "Show the status", isPersistent: true },
-      { name: "leaf", description: "A leaf" },
-      helpCommand,
-    ],
-  };
-  const candidates = await resolve(spec, ["help", "leaf"], "");
-  expect(candidates).toEqual([{ name: "status", description: "Show the status" }]);
 });
 
 test("runtime: optionsNeedDash offers help's subcommand names until the word starts with a dash", async () => {

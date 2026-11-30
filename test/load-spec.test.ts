@@ -34,7 +34,6 @@ function lazyCli(wrap: Wrap) {
           loads.remote++;
           return wrap({
             name: ["remote", "r"],
-            requiresSubcommand: true,
             subcommands: [
               {
                 name: "add",
@@ -225,9 +224,9 @@ function lazy<C extends Spec | Subcommand>(
   const subcommands = command.subcommands.map((subcommand) => {
     let stub = made.get(subcommand);
     if (!stub) {
-      const { name, description, hidden, isPersistent } = subcommand;
+      const { name, description, hidden } = subcommand;
       stub = { name, [origin]: subcommand } as Subcommand;
-      Object.assign(stub, JSON.parse(JSON.stringify({ description, hidden, isPersistent })));
+      Object.assign(stub, JSON.parse(JSON.stringify({ description, hidden })));
       made.set(subcommand, stub);
       // The command in the stub's place keeps only what the stub sets of what a
       // parent reads, so the loaded command says where it came from too.
@@ -300,7 +299,6 @@ vi.setConfig({ testTimeout: TIMEOUT * 4 });
 test("random specs read, complete, print help and check the same with every subcommand behind a loadSpec", async () => {
   for (const n of caseNumbers()) {
     const gen = generator(caseSeed(n), {
-      persistentSubcommands: true,
       hiddenSubcommands: true,
       defaults: true,
     });
@@ -469,7 +467,6 @@ test("loadSpec: the spec checks compare a loaded command with the command that l
   await expect(check({}, { hidden: true })).rejects.toThrow(
     "loads a command whose `hidden` is true, but its own is not set",
   );
-  await expect(check({}, { isPersistent: true })).rejects.toThrow(/whose `isPersistent` is true/);
   await expect(check({}, { loadSpec: () => ({ name: "remote" }) })).rejects.toThrow(
     "loads a command that has a `loadSpec` of its own, which is never called.",
   );
@@ -481,7 +478,7 @@ test("loadSpec: the spec checks reject a command that sets more than its parent 
     subcommands: [{ name: "remote", options: [{ name: "--force" }], loadSpec: () => ({ name: "remote" }) }],
   };
   await expect(runSpecCheck("assertLoadedCommandsMatch", spec)).rejects.toThrow(
-    "Subcommand `forge remote` (index 0) has a `loadSpec` and sets `options`. Beside a `loadSpec`, a command only sets `name`, `description`, `hidden`, `isPersistent`. Move `options` to the command it loads.",
+    "Subcommand `forge remote` (index 0) has a `loadSpec` and sets `options`. Beside a `loadSpec`, a command only sets `name`, `description`, `hidden`. Move `options` to the command it loads.",
   );
 });
 
