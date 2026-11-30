@@ -9,7 +9,9 @@ The package uses ECMAScript modules and has no runtime dependencies. It includes
 
 `@clo4/cli` exports the runtime API and public types. Its default export contains the same runtime values as its named exports.
 
-`@clo4/cli/completion` exports `complete` for prompts, REPLs and custom shell integrations, plus completion-specific types. Shell integration only needs `CLI.completion` from the main entrypoint: its command descriptors are eager, and the selected implementation loads on demand. Ordinary invocations do not load the completion resolver or shell generators.
+`@clo4/cli/completion` exports `complete` for prompts, REPLs and custom shell integrations, plus completion-specific types. Shell integration only needs `CLI.completion` from `@clo4/cli`. Each shell generator loads when its script is requested, so ordinary invocations do not load it.
+
+`@clo4/cli/analyze` exports `analyze` and its types for inspecting a command line without running an action.
 
 `@clo4/cli/testing` exports spec validation. Import it in tests rather than in the CLI's entry file.
 
@@ -21,9 +23,9 @@ A CLI that passes validation can therefore need a spec correction after a testin
 
 ## Inference boundaries
 
-`CLI.spec` infers persistent options from parent commands for actions defined inside the spec. A separately defined `CLI.command` cannot infer options from a parent outside its definition.
+`CLI.spec` infers global options from parent commands for actions defined inside the spec. A separately defined `CLI.command` cannot infer options from a parent outside its definition.
 
-The parser still makes persistent options available at runtime. The limitation concerns the action's inferred option names. [Organize commands into modules](../guides/organizing-commands.mdx) covers this tradeoff.
+The parser still makes global options available at runtime. The limitation concerns the action's inferred option names. [Organize commands into modules](../guides/organizing-commands.mdx) covers this tradeoff.
 
 ## Shell completion
 

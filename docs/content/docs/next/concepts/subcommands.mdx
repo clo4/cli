@@ -45,11 +45,11 @@ CLI.run(spec);
 
 A command without an action prints its help. In this example, `demo` lists `clean` and `remote`, and `demo remote` lists `list`.
 
-Set `requiresSubcommand: true` to prevent a command from accepting positional arguments. The name does not mean that omitting a subcommand is an error. Without a subcommand, the command still runs its action or prints help.
+Leave out `args` when a command accepts only subcommands. For example, `demo remote other` reports an unknown command. Running `demo remote` still prints help; a command with an action runs that action when no child is selected. Required arguments and options are checked before either happens.
 
-## Persistent options
+## Global options [#persistent-options]
 
-An option normally belongs to the command that defines it. Set `isPersistent: true` to let descendants use it too:
+An option normally belongs to the command that defines it. Set `isPersistent: true` to make it global, so child commands can use it too:
 
 ```ts
 import * as CLI from "@clo4/cli";
@@ -70,15 +70,17 @@ const spec = CLI.spec({
 CLI.run(spec);
 ```
 
-Both `demo --verbose build` and `demo build --verbose` print `true`. Help lists persistent options under “Global flags”. The built-in `CLI.help` option is persistent.
+Both `demo --verbose build` and `demo build --verbose` print `true`. Help lists global options under “Global flags”. The built-in `CLI.help` option is global.
 
 Commands written inside `CLI.spec` receive types for inherited options. A separately defined `CLI.command` only knows the options in its own definition. [Actions](./actions.mdx#types-in-actions) covers that boundary.
 
-### Options that share a name
+### Reading parent options
 
-A child's option can take a name from an inherited option. That name then selects the child's option after entering the child.
+An action can read its command's own options and global options inherited from its parents. A parent option without `isPersistent` can appear before the subcommand, but the child's action cannot read it. Set `isPersistent: true` when a child needs the value.
 
-Use a `ref` to give each option a separate lookup key. Both options need a ref because either can appear on the same command line:
+A global option keeps all its names in every descendant. A child cannot define another option with any of those names, even if the other aliases differ. For example, a global `["-v", "--verbose"]` prevents a child from defining `["-v", "--version"]`. Give the version option a different short name or use only `--version`. [Spec checks](../guides/testing.mdx) report these collisions.
+
+A child can reuse the name of a parent option that isn't global. Each command then reads its own option:
 
 ```ts
 import * as CLI from "@clo4/cli";
@@ -87,18 +89,17 @@ const spec = CLI.spec({
   name: "demo",
   options: [
     {
-      name: ["-v", "--verbose"],
-      description: "Print diagnostics",
-      isPersistent: true,
-      ref: "verbose",
+      name: "--format",
+      description: "Format the command list",
+      args: { name: "format" },
     },
   ],
   subcommands: [
     {
-      name: "build",
-      options: [{ name: ["-v", "--version"], description: "Select version mode", ref: "version" }],
+      name: "list",
+      options: [{ name: "--format", description: "Format the results", args: { name: "format" } }],
       action({ options }) {
-        console.log(options.has("verbose"), options.has("version"));
+        console.log(options.get("--format"));
       },
     },
   ],
@@ -108,23 +109,13 @@ CLI.run(spec);
 ```
 
 ```console
-$ node demo.ts -v build
-true false
-$ node demo.ts build -v
-false true
+$ node demo.ts --format plain list --format json
+json
+$ node demo.ts --format plain list
+undefined
 ```
 
-The shared key `-v` reads the option used last. The refs always read their own options. An alias that the child does not take, such as `--verbose`, still selects the inherited option.
-
-[Spec checks](../guides/testing.mdx) require refs for these collisions. They also reject a ref that collides with another key or belongs to an option without a name collision.
-
-## Persistent subcommands
-
-A subcommand can also set `isPersistent: true`. Descendants of its parent can then select it by an exact name or alias. For example, a persistent `CLI.helpCommand` allows `demo remote help`.
-
-A nearer command takes precedence when names overlap. Inherited subcommands do not appear in descendant help, and prefix matching does not apply to them.
-
-If an inherited subcommand's name is intended as the first positional argument, put `--` before it. `demo build -- help` passes `"help"` as an argument.
+Subcommands belong to the command whose `subcommands` lists them. Add the [help built-ins](./help-and-completion.mdx#help) to support `demo help remote list` and `demo remote list --help`.
 
 ## Hiding commands and options
 

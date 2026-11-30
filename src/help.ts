@@ -110,8 +110,8 @@ export const usage: Action = ({ help }) => {
  * A subcommand that prints help for its parent, or for the command the names
  * after it lead to from there, so `cli help a b` prints the help of `cli a b`.
  * It reads the names the way the parser reads them in place of `help`. The
- * first name that isn't a subcommand ends the names, so `cli help completion
- * zsh` prints the help of `completion`. Help reports that name as an unknown
+ * first name that isn't a subcommand ends the names. `cli help completion
+ * zsh` prints the help of the `zsh` subcommand. Help reports an unknown
  * command where the parser would.
  */
 export const helpCommand: Subcommand = {

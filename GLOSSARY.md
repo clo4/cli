@@ -4,27 +4,25 @@ A declarative CLI framework: one spec describes a command line, and the parser, 
 
 ## Language
 
+These terms are for internal discussions. Public documentation should use familiar wording, such as "global option" for an option shared with child commands.
+
 **Spec**: The root command of a CLI, with everything below it.
 
 **Command**: Any node in a spec, the root included. A **subcommand** is a command below another one.
 
-**Loaded command**: The command a subcommand's `loadSpec` gives when a command line enters it. The parser carries on with a copy of it in the subcommand's place, with what the subcommand sets on top: its name, description, and whether it's hidden or persistent. Neither command is changed. _Avoid_: command body
+**Loaded command**: The **command** a subcommand's `loadSpec` supplies when a command line enters it, with the subcommand's name, description and visibility. _Avoid_: command body
 
 **Path**: The commands from the root to the selected one.
 
 **Option**: A name a command accepts, optionally followed by values. Help output calls these flags. _Avoid_: flag (outside help output)
 
-**Persistent option**: An option that the descendants of the command defining it can use too. _Avoid_: global option
-
-**Persistent subcommand**: A subcommand that the descendants of its parent can name too, by exact name only.
+**Persistent option**: An **option** that the descendants of the **command** defining it can use too, with names none of them can reuse. _Avoid_: global option
 
 **Command scope**: What each name means at one command on a path: which option or subcommand it refers to, and the directives and argument limits in effect there. _Avoid_: option scope
 
-**Shadowed**: Said of a name that a nearer option, a later option, or a subcommand has taken, so it no longer refers to the option that defines it.
+**Shadowed**: Said of an **option** name that another option has taken at a **command**, so it no longer refers to the option that defines it. **Spec checks** reject overlapping names at the same command.
 
-**Option use**: One time a command line names an option. Options with the same names are one option, so their uses share its values and its repeat limit, and using one counts as using the other.
-
-**Ref**: A second key an action reads an option by, for an option that shares a name with a different option on a command above or below it. No other option that can be on the same command line uses it, as a ref or as a name.
+**Option use**: One time a command line names an **option**. Uses belong to the option itself; separate definitions with identical names have separate uses.
 
 **Directives**: A command's parsing switches, such as its option arg separators. A subcommand inherits each one until it sets its own.
 
@@ -38,7 +36,7 @@ A declarative CLI framework: one spec describes a command line, and the parser, 
 
 **Parser description**: What an argument's parser says about the values it takes: the strings it lists, the range of numbers it takes, what help shows, and what completion offers. A built-in parser describes itself, and another Standard Schema is described by the JSON Schema it gives.
 
-**Built-in parser**: A `Parser` object, which is what `number`, `choice`, `seq` and the other parser functions return. Each kind, such as a number, a choice or a `seq`, is a subclass of `Parser` that reads the value and describes the parser.
+**Built-in parser**: An **argument's parser** supplied by the library, such as `number`, `choice` or `seq`. It defines the accepted values, their parsed results and a **parser description**.
 
 **Command-line parser**: The part of the library that reads the command line against the spec. "The parser" on its own means this one. Where a sentence mentions an argument's parser too, it's written out in full.
 
@@ -52,11 +50,11 @@ A declarative CLI framework: one spec describes a command line, and the parser, 
 
 **Token**: A word as the parser reads it: a subcommand, one or more options, `--`, a value of the open option, or an argument. A token says what the word was read as, and a problem says what's wrong with it, so an option that doesn't exist is a use with no option. A value's or argument's token says which argument it's for. _Avoid_: reading, token kind
 
-**Problem**: Something the parser can't accept about a command line, and the word it's in. The parser stops at the first word it can't read. Otherwise it reports every problem with the line together, and `run` prints each one.
+**Problem**: Something the **command-line parser** can't accept about a command line, with the **word** it's in when it has one.
 
 **Analysis**: How a spec reads a whole command line: the token each word is, every problem and the word it's in, and what the action gets. `analyze` gives it, from `@clo4/cli/analyze`.
 
-**Completion**: A value the word being typed can become, as the parser reads the line before it. `complete` gives them, and each shell's completion script is an adapter of it. _Avoid_: candidate (outside the shell adapters)
+**Completion**: A value the **word** being typed can become, as the **command-line parser** reads the line before it. Shell scripts offer completions from the spec or request them from the CLI; `complete` supplies them to other integrations. _Avoid_: candidate (outside the shell adapters)
 
 **Suggestion**: A value an argument offers for completion, as a spec author writes it: in `suggestions`, or returned by a suggester. A suggestion is one source of a completion.
 

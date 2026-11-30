@@ -7,6 +7,8 @@ An option is a named input such as `--output dist`. A flag is an option without 
 
 Define options in a command's `options` array. Include the prefix in each name. The parser treats `-o` and `--output` as names you define, not conventions it adds.
 
+Option names start with a dash and contain at least one character after it. Use names such as `-o` and `--output`; `+o`, `/o` and a lone `-` are not option names.
+
 ## Names and values
 
 ```ts
@@ -50,14 +52,16 @@ Short flags can share a token. If `-a`, `-b` and `-c` are flags, `-abc` means `-
 
 An action reads options through four methods:
 
-| Method        | Result                                                                                             |
-| ------------- | -------------------------------------------------------------------------------------------------- |
-| `has(name)`   | Whether the user supplied the option.                                                              |
-| `get(name)`   | Its first value, or a default if applicable.                                                       |
-| `all(name)`   | All its values, or defaults if applicable.                                                         |
-| `count(name)` | The number of supplied values, or occurrences of a repeatable flag. A use without values counts 1. |
+| Method        | Result                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------ |
+| `has(name)`   | Whether the user supplied the option.                                                                  |
+| `get(name)`   | Its first value, or a default if applicable.                                                           |
+| `all(name)`   | All its values, or defaults if applicable.                                                             |
+| `count(name)` | The number of uses of a repeatable option, or 1 for a supplied nonrepeatable option. Defaults count 0. |
 
 Use `has` for flags. Flags have no argument value, so the inferred types reject `get` and `all` for them.
+
+These methods read the selected command's own options and any [global options](./subcommands.mdx#persistent-options) inherited from its parents. A parent option without `isPersistent: true` cannot be read by a child's action, even if it appeared before the subcommand.
 
 Options are optional unless you set `isRequired: true`. For an option with one required argument, this changes `get` from `string | undefined` to `string`. An option can also accept [several arguments or a variadic argument](./arguments.mdx#option-arguments).
 
@@ -102,6 +106,8 @@ A default does not make the argument optional. `--port` alone still fails becaus
 ### Optional values
 
 With `isOptional: true` on the argument, the user can supply the option without a value. Its default applies to that use. Omitting the option entirely returns `undefined`.
+
+Attach an optional value to the option: `--inspect=9000`, or `-i9000` if it has a short alias. In `--inspect 9000`, `9000` is a positional argument or a subcommand name. An optional argument that takes one value must be the option's only argument. An optional variadic argument can follow required arguments and takes separate values, as described in [Arguments](./arguments.mdx#option-arguments).
 
 ```ts
 import * as CLI from "@clo4/cli";
@@ -174,7 +180,9 @@ A positive integer limits the number of uses. `isRepeatable: 2` accepts two uses
 
 For a repeatable flag, `count` counts occurrences. A repeatable `-v` flag accepts `-vvv`, and `options.count("-v")` returns `3`. A flag that isn't repeatable counts `1` once it's used.
 
-For an option with arguments, `count` counts values. An option that takes two values contributes two to the count each time it appears.
+For an option with arguments, `count` also counts uses. `--size 80 24` counts as one use, even though `all("--size")` returns two values. To count values, use `all(name).length`.
+
+Uses belong to the option object. Reusing that object in another command shares its uses; creating another object with the same names, such as `{ ...option }`, creates a separate option. Define a shared global option once on a parent rather than listing it again in its children.
 
 ## Dependencies and conflicts
 
@@ -203,6 +211,6 @@ CLI.run(spec);
 
 `--json --quiet` fails in either order. `--sign` requires an explicit `--output file`, even if the output argument has a default.
 
-Use an option's name, including its prefix, in these lists. TypeScript rejects names outside the command's scope. A parent command's option is available to a child only when it is [persistent](./subcommands.mdx#persistent-options).
+Use an option's name, including its prefix, in these lists. TypeScript rejects names the command cannot use. A parent command's option is available to a child only when it is [global](./subcommands.mdx#persistent-options).
 
 See [Option](../reference/specs-and-commands.mdx#option) and [OptionArgs](../reference/running.mdx#optionargs) for the full reference.

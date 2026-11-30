@@ -73,7 +73,7 @@ Returns the help of the selected command, or of `config.path`, as a string.
 
 ## `OptionArgs` [#optionargs]
 
-How an action reads options, by any of their names or by their [`ref`](./specs-and-commands.mdx#option-ref).
+How an action reads options, by any of their names. It can read the selected command's own options and global options inherited from its parents. A parent option without `isPersistent: true` is unavailable to the child's action, even when supplied before the subcommand.
 
 ### `has(name)` [#optionargs-has]
 
@@ -89,13 +89,7 @@ Every value of the option, in order, including every use of a repeatable option.
 
 ### `count(name)` [#optionargs-count]
 
-How many values were given, or for a repeatable flag, how many times it was used. An option used without values, like a flag that isn't repeatable, counts 1. An option that wasn't used counts 0, whatever its defaults.
-
-### `options` [#optionargs-options]
-
-`Map<string, unknown[]>`
-
-The map underneath, from each name used to its values.
+The number of uses of a repeatable option. A use with several values still counts 1. A nonrepeatable option counts 1 once supplied, even if it appears several times. An option that wasn't used counts 0, whatever its defaults. To count values, use `all(name).length`.
 
 Outside a spec, say what a value is when reading it: `options.get<number>("--port")`. A function that takes `OptionArgs<unknown>` accepts the options of any action.
 

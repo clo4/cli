@@ -3,7 +3,7 @@ title: Completion
 description: What the word being typed can become, and how an argument offers values.
 ---
 
-Completion reads the line the way the parser does, so it offers only what the parser would accept there. All supported shells register native rules for static completion and finite parser grammars, and call the application for suggesters, complex parser-derived values and unloaded commands. [Suggest values from application data](../guides/suggest-values.mdx) is the guide.
+Completion reads the line the way the parser does, so it offers only what the parser would accept there. All five shells complete static suggestions and parser values that can be listed in advance without starting the CLI. They call the executable for dynamic suggesters, more complex parsers and commands behind `loadSpec`. [Suggest values from application data](../guides/suggest-values.mdx) is the guide.
 
 Import the function and types on this page from `@clo4/cli/completion`. The built-in command stays available as `CLI.completion` from `@clo4/cli`.
 

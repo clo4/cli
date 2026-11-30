@@ -38,7 +38,7 @@ The commands below use `demo` for your installed executable. For this example, s
 
 ## Help
 
-`CLI.help` is a persistent option named `-h` and `--help`. It prints help for the selected command, so `demo build --help` describes `build`.
+`CLI.help` is a global option named `-h` and `--help`. It prints help for the selected command, so `demo build --help` describes `build`.
 
 `CLI.helpCommand` is a subcommand. `demo help build` prints the same help. For nested commands, use the whole path, as in `demo help remote add`. Completion also suggests command names along that path.
 
@@ -48,13 +48,13 @@ The built-ins are plain objects. Copy one with object spread to change its field
 { ...CLI.help, description: "Show help" }
 ```
 
-To allow help after a descendant command, add `{ ...CLI.helpCommand, isPersistent: true }`. Then `demo build help` prints help for `build`. [Persistent subcommands](./subcommands.mdx#persistent-subcommands) explains name matching and positional arguments in that configuration.
+For help after a command name, use `demo build --help`. The help command belongs to the command whose `subcommands` lists it, so adding it at the root provides `demo help build`.
 
 ## Completion suggestions
 
 An argument can offer fixed suggestions, dynamic suggestions or file paths. These fields work on both positional and option arguments.
 
-Completion follows the command-line parser's command scope and option rules. It omits hidden names, conflicting options and options at their repeat limit. Suggestions do not validate input. An argument's [parser](./arguments.mdx#parsing-values) enforces restrictions on accepted values, and completion offers the values that parser lists when the argument has no suggestions of its own.
+Completion follows the command-line parser's rules for the selected command. It omits hidden names, conflicting options and options at their repeat limit. Suggestions do not validate input. An argument's [parser](./arguments.mdx#parsing-values) enforces restrictions on accepted values, and completion offers the values that parser lists when the argument has no suggestions of its own.
 
 ### Static suggestions
 
@@ -116,9 +116,11 @@ Templates affect completion only. They do not check whether a supplied path exis
 
 ## Completion startup
 
-Each completion request starts a CLI process. It runs the relevant suggesters without running the selected command's action.
+The generated scripts complete command names, options, static values and values from parsers such as `choice` in the shell. File and directory templates use the shell's own path completion. These completions do not start the CLI.
 
-Put application initialization inside actions when only command execution needs it. Work at module scope runs during completion too, including imported modules' initialization.
+Dynamic suggesters, more complex parser completions and commands behind `loadSpec` call the executable for their results. Those requests run the relevant suggesters without running a command's action. The shell generators themselves load only when you request a script; ordinary commands do not load them.
+
+Put application initialization inside actions when only command execution needs it. Work at module scope runs during completion callbacks too, including imported modules' initialization.
 
 The scripts set `SHELL_COMPLETION_GENERATOR` to the shell name while requesting suggestions. If initialization must happen before `CLI.run`, use that variable to skip it during completion:
 

@@ -45,7 +45,9 @@ What the parser read one token as, by its `kind`. It says what the token was rea
 | `"argument"`   | `arg`              | A positional argument for `arg`, or for none if the command has no room for it.                                                                                  |
 | `"separator"`  |                    | `--`, after which every token is an argument.                                                                                                                    |
 
-`attached` is the value the token has after its last option, like `release` in `--mode=release`, or `null`: where it starts, the separator before it (`""` for one written straight after the name, like `-5`), and the argument it's for, or `undefined` if the option takes none. It's there whether or not the option accepts it. The problems say when it doesn't, unless an earlier token has a problem in reading too: like `run`, the parser reports only the first.
+`attached` describes the value after the token's last option, like `release` in `--mode=release`, or is `null` when there is none. It gives the value's starting index, its separator (`""` for a value written directly after a short option, like `-p3000`), and the argument it's for, or `undefined` if the option takes none. It is present even when the option rejects the value.
+
+`problems` contains everything `run` would report. Most errors are collected together. At an unknown option, it contains earlier syntax errors and that unknown option; later tokens are still classified, but no later problems are reported. See [Error reporting](./parsing-behavior.mdx#error-reporting).
 
 ## `Problem` [#problem]
 

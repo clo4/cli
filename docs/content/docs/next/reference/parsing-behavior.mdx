@@ -1,6 +1,6 @@
 ---
 title: Parsing behavior
-description: Rules for defaults, option presence, command scope and action selection.
+description: Rules for defaults, option presence, subcommands and action selection.
 ---
 
 These tables describe interactions between command and argument fields. The reference documents the fields themselves: [Arg](./specs-and-commands.mdx#arg), [Option](./specs-and-commands.mdx#option) and [Subcommand](./specs-and-commands.mdx#subcommand).
@@ -20,7 +20,7 @@ Assume `--port` has a required argument with default `"8080"`. Assume `--inspect
 | `--inspect` without a value | `"9229"`      | `["9229"]`    | `true`        | `1`           |
 | `--inspect=9000`            | `"9000"`      | `["9000"]`    | `true`        | `1`           |
 
-`count` reports stored values for supplied options, including defaults added to a bare optional argument. It is not always the number of option occurrences.
+`count` reports how many times a repeatable option was supplied. A nonrepeatable option counts 1 once supplied, even if it appears several times. The number of values and any defaults do not affect the count.
 
 A default for an omitted option never satisfies `isRequired` or `dependsOn`, and never creates an `exclusiveOn` conflict. Those rules use explicit option presence.
 
@@ -32,33 +32,34 @@ A positional argument needs `isOptional: true` to use a default. A variadic defa
 
 ## Repeated options
 
-| Definition                              | Repeated use                             | Reading the result                                                           |
-| --------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
-| No `isRepeatable`                       | The latest use replaces previous values. | `get` and `all` read the latest use.                                         |
-| `isRepeatable: true`, with arguments    | Values accumulate in order.              | `get` reads the first value, `all` reads every value, `count` counts values. |
-| `isRepeatable: true`, without arguments | Each use records one flag occurrence.    | `has` reports presence and `count` counts occurrences.                       |
-| `isRepeatable: n`                       | At most `n` uses are accepted.           | The limit counts uses, even when each use takes several values.              |
+| Definition                              | Repeated use                             | Reading the result                                                         |
+| --------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------- |
+| No `isRepeatable`                       | The latest use replaces previous values. | `get` and `all` read the latest use.                                       |
+| `isRepeatable: true`, with arguments    | Values accumulate in order.              | `get` reads the first value, `all` reads every value, `count` counts uses. |
+| `isRepeatable: true`, without arguments | Each use records one flag occurrence.    | `has` reports presence and `count` counts occurrences.                     |
+| `isRepeatable: n`                       | At most `n` uses are accepted.           | The limit counts uses, even when each use takes several values.            |
 
 For repeatable flags, chained names count separately. `-vvv` records three uses of a repeatable `-v` flag.
+
+One use with several values still counts 1: for `--size 80 24`, `count("--size")` is 1 and `all("--size").length` is 2. Separate option objects keep separate values and counts, even when their names are identical. Reusing the same object shares its values and count wherever that option is listed.
 
 Completion stops suggesting an option at its repeat limit. It also stops suggesting a used nonrepeatable option, although parsing permits a later use to replace it.
 
 ## Name resolution
 
-A token is interpreted in the command scope where it appears. Entering a subcommand changes which options and commands its names select.
+A token is interpreted by the command selected so far. That command accepts its own options and global options inherited from its parents. Only its own subcommands can be selected next.
 
-| Situation                                            | Resolution                                                                       |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------- |
-| A local option and a persistent option share a name. | The local option wins.                                                           |
-| Options in the same list share a name.               | The later definition wins for parsing. Spec checks reject duplicate local names. |
-| A local and an inherited subcommand share a name.    | The local subcommand wins for that name.                                         |
-| A subcommand name also names an option.              | The subcommand wins where a subcommand can be selected.                          |
-| A name is an alias that no nearer definition takes.  | That alias continues to select its original definition.                          |
-| A token follows the first positional argument.       | It cannot select a subcommand. Option parsing can continue unless disabled.      |
+| Situation                                                            | Resolution                                                                              |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| A child option and an inherited global option share a name.          | Spec checks reject the collision; give one of them another name.                        |
+| Options in the same list share a name.                               | The later definition wins for parsing. Spec checks reject duplicate local names.        |
+| An option and a subcommand share a name.                             | Spec checks reject it: option names start with a dash, and subcommand names don't.      |
+| A child option shares a name with a parent option that isn't global. | Each command uses its own definition. The child's action reads only the child's option. |
+| A token follows the first positional argument.                       | It cannot select a subcommand. Option parsing can continue unless disabled.             |
 
-A nonpersistent parent option can be supplied before entering a child, but cannot be supplied after entering it. Persistent options remain available in descendant scopes.
+A parent option without `isPersistent: true` can be supplied before entering a child, but cannot be supplied after entering it. Global options remain available to child commands.
 
-Parsed values remain available under their recorded keys. When different options share a name, that shared lookup key reads the option used last. A unique `ref` always reads its own option. Spec checks require refs for these collisions.
+An action reads options by what their names mean at the selected command. The child's action cannot read a parent option unless it is global, even if it was supplied before entering the child. Each alias of an available option reads that option's values and count.
 
 ## Token boundaries
 
@@ -67,12 +68,15 @@ Parsed values remain available under their recorded keys. When different options
 | `--` while option parsing is enabled                               | Ends option and subcommand parsing. Remaining tokens are positional values, subject to argument limits.                |
 | First positional argument with `optionsMustPrecedeArguments: true` | Ends option parsing. Later `--` tokens are positional values too.                                                      |
 | An attached option value, such as `--port=3000`                    | Ends that option's values in the same token. Later tokens cannot supply additional values for that use.                |
+| An option has one optional nonvariadic argument.                   | Its value must be attached, such as `--color=always`. The next token is a positional argument or a subcommand name.    |
 | An open option requires another separate value.                    | A subcommand name is read as that value. A recognized option can still interrupt it and produce a missing-value error. |
 | An open option has a variadic argument.                            | Non-option tokens remain its values rather than selecting subcommands.                                                 |
 
 An option-like token that does not match a known option can be a value of an open option. This permits values such as negative numbers. With no open option, unknown option-like tokens normally fail parsing.
 
 With `flagsArePosixNoncompliant: true`, unrecognized option-like tokens become positional arguments instead. The declared argument limits still apply.
+
+Option names start with a dash in either mode. Names starting with `+` or `/`, names without a dash, and a lone `-` cannot name options. Literal mode changes how dash-prefixed names are read, so `-name` is one option instead of a chain of short options.
 
 ## Action selection and validation
 
@@ -82,25 +86,22 @@ The last supplied option with an action takes precedence over the selected comma
 | --------------------------------- | -------------- | ------------- |
 | Unknown option                    | Enforced       | Enforced      |
 | Missing or malformed option value | Enforced       | Enforced      |
+| Option repeat limit               | Enforced       | Enforced      |
 | Positional argument count         | Enforced       | Skipped       |
 | Required options                  | Enforced       | Skipped       |
 | Option dependencies and conflicts | Enforced       | Skipped       |
 | Each argument's parser            | Run            | Skipped       |
 
-A command with `requiresSubcommand: true`, no action and no positional values prints help without requiring its options. If it defines an action, that action runs with the normal required-input checks.
+A command without an action still checks its required arguments and options before printing help. A command with subcommands and no `args` reports an unrecognized positional value as an unknown command.
 
 An option action receives broader types because required inputs can be missing. [Actions](../concepts/actions.mdx#option-actions) explains this distinction.
 
 ## Error reporting
 
-The parser stops at the first token it can't read, such as an unknown option or a value for an option that takes none. It reports that problem alone, because it can't tell what the tokens after it mean.
+The parser collects problems as it reads the command line. A missing option value, an incorrect separator, an attached value on a flag or a repeat-limit violation does not stop it from reading later tokens. Unless an option action skips them, it also checks positional argument counts, required options, dependencies and conflicts, and runs each argument's [parser](../concepts/arguments.mdx#parsing-values). Each failure appears on its own line, followed by usage once.
 
-Once it has read the whole command line, the command-line parser runs the remaining checks and every argument's [parser](../concepts/arguments.mdx#parsing-values), then reports each failure on a line of its own:
+An unknown option stops normal parsing, because the parser cannot tell whether later tokens were meant as its values. It reports earlier syntax errors and the unknown option. It does not run the final checks or argument parsers on that partial line. [`analyze`](./analyze.mdx) still classifies later tokens for tools, but returns the same problems as `run`.
 
-- too few or too many positional arguments
-- an option with too few values
-- a missing required option
-- an unmet option dependency, or a conflict between options
-- a value its parser rejects
+Each missing dependency is reported once per option, and each conflicting pair once. Repeating an option does not repeat those messages.
 
-Positional arguments are parsed first, then options in the order used. A default is parsed like a typed value. Async schemas run concurrently, and the parser waits for all of them.
+Value errors follow the command-line errors: positional values first, then options in the order first supplied. A default is parsed like a typed value. Async schemas run concurrently, and the parser waits for all of them before reporting their errors in that order.

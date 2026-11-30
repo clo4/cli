@@ -111,7 +111,7 @@ Read the [introduction](https://clo4.net/cli/docs/next) or go directly to a topi
 - [Options](https://clo4.net/cli/docs/next/concepts/options): names, values, defaults, repetition and relationships.
 - [Arguments](https://clo4.net/cli/docs/next/concepts/arguments): positional and variadic inputs, and parsing values into numbers and choices.
 - [Parsers](https://clo4.net/cli/docs/next/concepts/parsers): combine small parsers to turn text into typed values, objects and arrays.
-- [Subcommands](https://clo4.net/cli/docs/next/concepts/subcommands): command trees and persistent options.
+- [Subcommands](https://clo4.net/cli/docs/next/concepts/subcommands): command trees and global options.
 - [Actions](https://clo4.net/cli/docs/next/concepts/actions): input types, errors and exit codes.
 - [Help and completion](https://clo4.net/cli/docs/next/concepts/help-and-completion): built-ins, suggestions and shell setup.
 - [Testing](https://clo4.net/cli/docs/next/guides/testing): validate a spec against the parser's rules.

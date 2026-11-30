@@ -13,7 +13,7 @@ Every function is a named export, and the default export has the same functions,
 
 ## `spec(definition)` [#spec-function]
 
-Returns `definition` unchanged, typed as a [`Spec`](#spec). It's there for TypeScript: each command's `action` gets `args` and `options` typed from that command, at any depth. Positional arguments arrive as a tuple, and `options.get` accepts only the names of the command's own options and of the persistent options above it.
+Returns `definition` unchanged, typed as a [`Spec`](#spec). It's there for TypeScript: each command's `action` gets `args` and `options` typed from that command, at any depth. Positional arguments arrive as a tuple, and `options.get` accepts only the names of the command's own options and of the global options above it.
 
 ```ts
 const spec = CLI.spec({
@@ -30,7 +30,7 @@ It adds nothing at runtime. A spec that isn't written as one literal, like one r
 
 ## `command(definition)` [#command-function]
 
-Returns `definition` unchanged, typed as a [`Subcommand`](#subcommand). Use it for a command defined apart from the spec that uses it: in its own module, or as what a [`loadSpec`](#subcommand-loadspec) returns. Its actions are typed like those in [`spec`](#spec-function), except that they can't see the persistent options of the commands it's placed under.
+Returns `definition` unchanged, typed as a [`Subcommand`](#subcommand). Use it for a command defined apart from the spec that uses it: in its own module, or as what a [`loadSpec`](#subcommand-loadspec) returns. Its actions are typed like those in [`spec`](#spec-function), except that they can't see the global options of the commands it's placed under.
 
 ## `Spec` [#spec]
 
@@ -44,7 +44,7 @@ A command. Commands nest through `subcommands`, and the parser selects the deepe
 
 `string | [string, string, ...string[]]`
 
-The command's name, or its aliases. Names are case-sensitive. Use a string for one name and an array for two or more.
+The command's name, or its aliases. Names are case-sensitive and cannot start with a dash. Use a string for one name and an array for two or more.
 
 ### `description` [#subcommand-description]
 
@@ -56,13 +56,13 @@ Shown in help. Its first line is also what the completion scripts show beside th
 
 `Arg | [Arg, Arg, ...Arg[]]`
 
-The command's positional [arguments](#arg), in order. Use an object for one and an array for two or more. Required arguments come before optional ones, and only the last can be variadic.
+The command's positional [arguments](#arg), in order. Use an object for one and an array for two or more. Required arguments come before optional ones, and only the last can be variadic. Omit `args` to accept no positional values; a command with subcommands then reports an unrecognized value as an unknown command.
 
 ### `options` [#subcommand-options]
 
 `[Option, ...Option[]]`
 
-The [options](#option) the command accepts, including the persistent options it passes down.
+The [options](#option) the command accepts, including the global options it passes down.
 
 ### `subcommands` [#subcommand-subcommands]
 
@@ -79,7 +79,7 @@ How the parser reads tokens at this command. Each field is inherited on its own,
 | `flagsArePosixNoncompliant`    | `boolean`                  | `false` | Read option names literally instead of chaining short names, so `-abc` is one option. A token that looks like an option but names none is a positional argument.   |
 | `optionsMustPrecedeArguments`  | `boolean`                  | `false` | Stop reading options after the first positional argument. Later tokens, including `--`, are arguments.                                                             |
 | `optionArgSeparators`          | `string \| [] \| string[]` | `"="`   | What joins an option's name to its value in one token. A subcommand's list replaces the inherited one. An empty array turns them off, though `-p3000` still works. |
-| `subcommandsMatchUniquePrefix` | `boolean`                  | `false` | Accept an unambiguous start of a visible local subcommand's name, like `bu` for `build`. Hidden and inherited subcommands still need their exact names.            |
+| `subcommandsMatchUniquePrefix` | `boolean`                  | `false` | Accept an unambiguous start of a visible subcommand's name, like `bu` for `build`. Hidden subcommands still need their exact names.                                |
 
 ### `hidden` [#subcommand-hidden]
 
@@ -87,23 +87,11 @@ How the parser reads tokens at this command. Each field is inherited on its own,
 
 Leave the command out of help and completion. Its names still work.
 
-### `isPersistent` [#subcommand-ispersistent]
-
-`true`
-
-Let the descendants of this command's parent use it too, like `{ ...CLI.helpCommand, isPersistent: true }` for `demo remote help`. There it matches only its exact name, a descendant's own subcommand with the same name wins, and help doesn't list it. Where a descendant takes positional arguments, its first argument can only be this command's name after `--`.
-
-### `requiresSubcommand` [#subcommand-requiressubcommand]
-
-`true`
-
-The command takes no positional arguments. Leaving out a subcommand still runs the command's action, or prints its help if it has none.
-
 ### `action` [#subcommand-action]
 
 [`Action`](./running.mdx#action)
 
-What runs when the command is selected. A command without one prints its help.
+What runs when the command is selected. A command without one prints its help after checking its required arguments and options.
 
 ### `loadSpec` [#subcommand-loadspec]
 
@@ -111,7 +99,7 @@ What runs when the command is selected. A command without one prints its help.
 
 Give the command in full only when a command line enters it, so a large CLI builds just the commands it uses. Return the command to stay synchronous, or a promise of it to `import()` it from another module. Parsing waits only when a command on the line returns a promise.
 
-The parser, help and completion carry on with the loaded command in place of this one, and neither object is changed. Beside a `loadSpec`, a command sets only what its parent reads before then: `name`, `description`, `hidden` and `isPersistent`. [Load commands on demand](../guides/loading-commands.mdx) walks through it, and the [spec checks](./testing.mdx) report a loaded command that disagrees with its stub.
+The parser, help and completion carry on with the loaded command in place of this one, and neither object is changed. Beside a `loadSpec`, a command sets only what its parent reads before then: `name`, `description` and `hidden`. [Load commands on demand](../guides/loading-commands.mdx) walks through it, and the [spec checks](./testing.mdx) report a loaded command that disagrees with those fields.
 
 ## `Option` [#option]
 
@@ -121,7 +109,7 @@ A named input. An option without `args` is a flag: read it with `has`, or with `
 
 `string | [string, string, ...string[]]`
 
-The option's name, or its aliases, written with their prefix: `-v`, `--verbose`, or `/v` on a CLI that wants it.
+The option's name, or its aliases, with their dashes: `-v`, `--verbose`, or `-name` when `flagsArePosixNoncompliant` is enabled. Names must contain at least one character after the leading dash. A lone `-`, names starting with `+` or `/`, and names without a dash cannot name options.
 
 ### `description` [#option-description]
 
@@ -135,17 +123,19 @@ Shown in help, followed by the defaults and what the argument's parser accepts.
 
 The [arguments](#arg) the option takes. Each use replaces the values of the use before it, unless the option is repeatable.
 
+An optional argument that takes one value must be the option's only argument, and its value must be attached: `--color=always` or `-calways`. In `--color always`, `always` is a positional argument or a subcommand name. An optional variadic argument can follow required arguments and takes separate values.
+
 ### `isPersistent` [#option-ispersistent]
 
 `true`
 
-Let the commands below this one use the option too. Help lists it under "Global flags" there. [`CLI.help`](./built-ins.mdx#help) is persistent.
+Let the commands below this one use the option too. Help lists it under "Global flags" there. None of those commands can define an option with any of its names, or list the inherited option again. [`CLI.help`](./built-ins.mdx#help) is global.
 
 ### `isRepeatable` [#option-isrepeatable]
 
 `true | number`
 
-Allow more than one use. `true` allows any number, and a number is the most allowed. An option with arguments collects the values of every use, in order. A flag adds one per use, so `count` says how many times it was given.
+Allow more than one use. `true` allows any number, and a number is the most allowed. An option with arguments collects the values of every use, in order. `count` gives the number of uses, whether or not the option takes values.
 
 ### `isRequired` [#option-isrequired]
 
@@ -170,12 +160,6 @@ Names of options that can't be used with this one, in either order. Names resolv
 `true | string`
 
 The value has to be attached with a separator, like `--color=auto`. `true` accepts any enabled separator, and a string requires that one. It has to be one of the command's [`optionArgSeparators`](#subcommand-parserdirectives).
-
-### `ref` [#option-ref]
-
-`string`
-
-A second key to read the option by, for an option that shares a name with a different option on a command above or below it. Reading by the name gives whichever was used last, and reading by the ref always gives this one. The spec checks require a ref on both options and allow it nowhere else.
 
 ### `hidden` [#option-hidden]
 

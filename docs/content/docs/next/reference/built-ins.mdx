@@ -11,7 +11,7 @@ The built-ins are an option and two subcommands, written with the same fields as
 const help: Option;
 ```
 
-`-h` and `--help`, as a persistent [option](./specs-and-commands.mdx#option) whose action prints help for the selected command. Add it to the root's `options`, and every command below has it.
+`-h` and `--help`, as a global [option](./specs-and-commands.mdx#option) whose action prints help for the selected command. Add it to the root's `options`, and every command below has it.
 
 ```ts
 {
@@ -32,9 +32,9 @@ const helpCommand: Subcommand;
 
 A `help` [subcommand](./specs-and-commands.mdx#subcommand) that prints help for the commands named after it: `demo help build`. Add it to the root's `subcommands`.
 
-The first name that isn't a subcommand ends the names, so `demo help completion zsh` prints the help of `completion`. Help reports that name as an unknown command where the parser would. Completion offers the subcommands that can come next.
+Help follows the command names after `help`, so `demo help completion zsh` prints help for the `zsh` completion subcommand. The first name that isn't a subcommand ends the lookup. It is reported as an unknown command if that command accepts subcommands and no positional arguments. Completion offers the subcommands that can come next.
 
-Add `{ ...CLI.helpCommand, isPersistent: true }` instead to make `demo remote help` work too.
+For help after a nested command name, use the global `--help` option: `demo remote --help`.
 
 ## `completion` [#completion]
 
@@ -46,6 +46,6 @@ A `completion` subcommand that prints the completion script for a shell: `demo c
 
 Initialize completion dynamically at shell startup, so it stays matched to the installed CLI: the script and the protocol it uses can change between releases. [Install shell completion](../guides/install-completion.mdx) has the line for each shell.
 
-The command and its shell subcommand descriptors are available synchronously. Each shell implementation loads only when selected; the hidden callback loads its definition and resolver when selected. The programmatic resolver and completion-specific types live in [`@clo4/cli/completion`](./completion.mdx), keeping them out of the main entrypoint.
+All five shells complete command names, options, static values and parser values that can be listed in advance without starting the CLI. File and directory templates use the shell's own completion. Suggesters, more complex parsers and commands behind `loadSpec` call the executable when needed. Those calls set `SHELL_COMPLETION_GENERATOR` to the shell's name and run argument [suggesters](./completion.mdx#suggester) without running the selected command's action.
 
-All supported shells use native completion rules for static spec structure, filesystem templates and finite parser grammars. Suggesters, complex parser completions and unloaded commands call back into the CLI. Callbacks set `SHELL_COMPLETION_GENERATOR` to the shell's name and run argument [suggesters](./completion.mdx#suggester) without running the selected command's action.
+The CLI loads each shell generator only when its script is requested. For completion in a prompt, REPL or other integration, import `complete` and its types from [`@clo4/cli/completion`](./completion.mdx).

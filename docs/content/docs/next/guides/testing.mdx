@@ -5,7 +5,7 @@ description: Validate a spec before shipping your CLI.
 
 TypeScript catches unknown fields and gives actions their input types. It cannot detect every invalid combination in a command definition.
 
-`testSpec` checks the spec's structure against the parser's behavior. It catches problems such as unreachable names, misplaced arguments, unusable defaults and conflicting option references.
+`testSpec` checks the spec's structure against the parser's behavior. It catches problems such as unreachable names, misplaced arguments, unusable defaults and dependencies on options that don't exist.
 
 ## Add a spec test
 
@@ -19,6 +19,7 @@ export const spec = CLI.spec({
   name: "demo",
   description: "A small CLI",
   options: [CLI.help],
+  subcommands: [CLI.completion],
   action() {
     console.log("Hello");
   },
@@ -87,7 +88,13 @@ Set `allowNoHelpOption: true` or `allowNoCompletionCommand: true` to leave one o
 
 The checks load every command, including commands behind `loadSpec`. They validate the loaded definitions and their loading metadata.
 
-Persistent subcommands are checked both under their defining parent and under descendants that inherit them. This catches conflicts caused by a different scope. The walk does not cover paths that enter multiple inherited subcommands in succession.
+The checks include these naming and argument rules:
+
+- Option names start with a dash, and subcommand names don't. Names such as `+v`, `/v` and a lone `-` cannot name options.
+- Option names are unique within a command. A child cannot reuse any name of an inherited global option, or list that inherited option again.
+- An optional argument that takes one value is the option's only argument. An optional variadic argument can follow required arguments.
+- Each option and subcommand can be written the way help and completion present it. Global options are checked with the parser settings of every command that inherits them.
+- Defaults can be used where they are defined and pass their argument's parser. `dependsOn` and `exclusiveOn` refer to options available where the option can be used.
 
 These are checks of the spec, not tests of your application. Test action behavior and custom validation separately. [Test command invocations](./testing-commands.mdx) covers parsing and dispatch with explicit `argv`.
 

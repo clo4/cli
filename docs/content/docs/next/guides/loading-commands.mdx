@@ -32,7 +32,6 @@ import * as CLI from "@clo4/cli";
 
 export default CLI.command({
   name: "remote",
-  requiresSubcommand: true,
   subcommands: [
     {
       name: "add",
@@ -57,9 +56,9 @@ export default CLI.command({
 
 ## Keep metadata on the loading definition
 
-Alongside `loadSpec`, define only `name`, `description`, `hidden` and `isPersistent`. Parent help and completion read these fields before loading. Put arguments, options, actions, directives and child commands in the returned definition.
+Alongside `loadSpec`, define only `name`, `description` and `hidden`. Parent help and completion read these fields before loading. Put arguments, options, actions, directives and child commands in the returned definition.
 
-The returned command must have the same name. It can omit `description`, `hidden` and `isPersistent`. If it supplies them, they must match the loading definition. Spec checks enforce these rules.
+The returned command must have the same name. It can omit `description` and `hidden`. If it supplies them, they must match the loading definition. Spec checks enforce these rules.
 
 The parser uses a copy of the returned command with the loading definition's metadata applied. Neither object changes. The copy appears on the action's `path`.
 

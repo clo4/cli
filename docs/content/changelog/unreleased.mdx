@@ -4,34 +4,35 @@ title: "Unreleased"
 
 ## Breaking changes
 
-- `CLI.complete` gives `Suggestion` objects, the shape an argument's `suggestions` takes, and the `Completion` type is removed. An option's names and a subcommand's aliases are one suggestion, so a prompt can show `-t, --times` together.
-
-  ```ts
-  (await CLI.complete(spec, [], "-")).map((c) => c.value); // 7.0
-  (await CLI.complete(spec, [], "-")).flatMap((s) => (typeof s.name === "string" ? [s.name] : s.name)); // next
-  ```
-
-- A new command-line parser. It keeps nothing of the spec but the path to the current command, and looks each name up there when a word needs it. The minified library is 32 kB, from 37 kB. These changes come with it:
-  - An optional argument of an option takes its value attached, like `--color=always` or `-ialways`. In `--color always`, `always` is an argument of the command. This is how `--inspect` works in Node, and it keeps a bare option apart from the word after it.
-  - `options.count()` counts uses. An option that takes two values counts 1 for each use, where it counted 2. A flag counts the same as before.
-  - An action reads an option by what its name means at the selected command: one of the command's own, or a persistent option above it. That's what the types of `spec` already allowed. A parent's option that isn't persistent can still be used before the subcommand, but the subcommand's action can't read it.
-  - An option is itself wherever it's listed. Two options with the same names are two options, so a copy like `{ ...option }` doesn't share the original's uses.
-  - `ref` is removed. A subcommand's option can't have a name of a persistent option above it, and a spec check reports one that does, so a name always reads one option.
-  - Persistent subcommands are removed. `isPersistent` is only for options. `cli help a b` and `cli a b --help` still print the help of `cli a b`.
-  - `requiresSubcommand` is removed. A command with subcommands and no `args` already reports a word that names none of them, and one without an action prints its help.
-  - Option names start with a dash. `+x`, `/x` and options named `-` or `+` are removed. In literal mode, only a word starting with a dash is looked up as an option.
-  - The `options` map on what an action reads is removed. Read options with `has`, `get`, `all` and `count`.
-  - Every problem with a line is reported together. Only a word that names no option stops the line, and then what was wrong before it is reported too.
-- Spec checks for the parser's rules: no option below a persistent option has one of its names, an option's optional argument is its only argument unless it's variadic, and option names start with a dash while subcommand names don't. The checks for refs, `requiresSubcommand` and names shared with a parent's options are removed.
+- `complete` moves from `@clo4/cli` to `@clo4/cli/completion`, along with `CompleteOptions`, `Shell`, `Suggester`, `Suggestion`, `SuggestInit` and `Template`. Replace `CLI.complete(...)` with an imported `complete(...)`.
+- `complete` returns `Suggestion` objects, and the `Completion` type is removed. Read `name` instead of `value`; `name` can be an array of aliases.
+- Optional option values must be attached, as in `--color=always` or `-calways`. In `--color always`, `always` is a positional argument or subcommand name. An optional argument that takes one value must be the option's only argument; optional variadic arguments can still follow required arguments.
+- `options.count(name)` counts option uses rather than values. `--size 80 24` counts as one use. Use `options.all(name).length` to count values.
+- Actions can only read their command's own options and inherited global options. Set `isPersistent: true` on a parent option if a child's action needs its value.
+- Separate option objects with identical names no longer share values or counts. Reusing the same object shares them; `{ ...option }` creates a separate option.
+- `Option.ref` is removed. Children cannot reuse any name of an inherited global option. Rename conflicting options or remove overlapping aliases.
+- `Subcommand.isPersistent` is removed. For nested help, use `demo help remote list` or `demo remote list --help`.
+- `requiresSubcommand` is removed. Omit `args` when a command accepts only subcommands. Commands without an action check required inputs before printing help.
+- Option names must start with a dash and contain at least one character after it, including in literal mode. Names such as `+v`, `/v`, a lone `-` or `+`, and bare names are no longer supported. Subcommand names cannot start with a dash.
+- The `options.options` map is removed. Use `has`, `get`, `all` and `count`.
 
 ## Added
 
-- `@clo4/cli/analyze` reads a command line the way the parser does: what each token is, the argument it's for, every problem and the token it's in, and what the action gets. It's an entry point of its own, so a CLI that doesn't use it doesn't load it.
-- A suggestion can be `incomplete`, like `user@`, so the shell adds no space after it.
+- Native completion for Bash 3.2+, Zsh, Fish, PowerShell and Nushell 0.116+. Static suggestions, file paths and parser values that can be listed in advance complete without starting the CLI.
+- `analyze(spec, argv)` from `@clo4/cli/analyze` describes each token, reports parsing problems with their positions, and returns parsed inputs for valid lines without running an action.
+- `Suggestion.incomplete` keeps the cursor directly after a suggestion such as `user@`, ready for more text.
+
+## Changed
+
+- Shell generators load only when their scripts are requested. Dynamic suggesters, more complex parsers and commands behind `loadSpec` call the executable for completion without running command actions.
+- Recoverable parsing errors are reported together, one per line, followed by usage once. An unknown option stops parsing and is reported with earlier syntax errors.
+- Nushell adds a space after complete suggestions and omits it for incomplete suggestions.
+- `testSpec` checks option and subcommand prefixes, rejects reused global option names, and enforces the restrictions on optional option arguments.
 
 ## Fixed
 
-- A repeatable option that's missing an option it `dependsOn` reports it once. It was once for each use.
-- `options.count()` of an option used without values, like a flag that isn't repeatable, is 1. It was 0.
-- An option that requires a separator, like `--mode=`, completes without a space after it in Bash and Fish.
-- Every name of a suggestion is offered. Only the first was.
+- Repeated options report each missing dependency once.
+- Conflicting pairs of options are reported once.
+- A supplied flag that isn't repeatable counts as 1 rather than 0.
+- Options requiring a separator, such as `--mode=`, complete without a trailing space in Bash and Fish.
+- Every alias of a suggestion is offered for completion.

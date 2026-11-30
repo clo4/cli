@@ -88,7 +88,7 @@ test("target completion filters by the word", async () => {
 });
 ```
 
-To test what the shell would be offered, with the parser choosing the argument, import [`complete`](../concepts/help-and-completion.mdx#complete-a-command-line-anywhere) from the completion entrypoint:
+To test the suggestions for a command line, let [`complete`](../concepts/help-and-completion.mdx#complete-a-command-line-anywhere) choose the argument the same way the shell integration does:
 
 ```ts
 import { complete } from "@clo4/cli/completion";
@@ -100,6 +100,6 @@ A separate shell check confirms installation and insertion behavior.
 
 ## Keep completion responsive
 
-Each request starts a fresh process. Move execution-only initialization into actions, and avoid expensive imports at module scope.
+Each shell request for your suggester starts a fresh CLI process. Move initialization that only command execution needs into actions, and avoid expensive imports at module scope.
 
 If a suggester queries a remote service, choose how your application handles an unavailable service. Returning an empty list lets completion carry on without suggestions from that source. Keep error reporting out of stdout, because the completion script reads it as suggestions.

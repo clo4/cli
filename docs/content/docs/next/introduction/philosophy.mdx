@@ -16,7 +16,7 @@ Together they make one promise. What you learn is small, it keeps applying, and 
 
 A CLI is a plain object. Commands, options and arguments are objects with fields, and a command lists its options and subcommands in arrays. There is no builder to call in the right order, no class to extend, and no string syntax to learn for defining an option or its arguments.
 
-There are only a few concepts, and they compose. An option takes [arguments](../concepts/arguments.mdx) the same way a command does. An argument's [parser](../concepts/parsers.mdx) is built from smaller parsers, so building a parser for `30s` needs no new ideas once you know the basic parsers. Hidden, persistent, variadic, defaults, and more are all just fields on objects.
+There are only a few concepts, and they compose. An option takes [arguments](../concepts/arguments.mdx) the same way a command does. An argument's [parser](../concepts/parsers.mdx) is built from smaller parsers, so building a parser for `30s` needs no new ideas once you know the basic parsers. Visibility, global options, variadic arguments and defaults are all fields on objects.
 
 ## No magic
 
@@ -67,7 +67,7 @@ Since the built-ins are objects, you can copy and change them like any other. Th
 const helpCommand = { ...CLI.helpCommand, hidden: true };
 ```
 
-The built-ins rely on the library's internals through public helpers, the way your code would. The completion command's own `--shell` option uses an argument's parser the same way any spec does.
+The built-ins use the same fields and helpers available to your commands. The completion command's optional `shell` argument uses `choice` to list the supported shells.
 
 ### A spec is just data
 

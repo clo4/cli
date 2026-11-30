@@ -3,9 +3,9 @@ title: Install shell completion
 description: Load completion from the installed CLI whenever your shell starts.
 ---
 
-Initialize completion dynamically during shell startup. The shell script and its internal protocol can change between CLI releases. Loading fresh output keeps the shell integration matched to the installed executable.
+Load completion during shell startup. Generated scripts can change between CLI releases. Loading fresh output keeps completion matched to the installed executable.
 
-The completion command is available synchronously. Each shell subcommand imports only its own implementation when selected.
+The CLI loads a shell's generator only when you request that shell's script.
 
 Add `CLI.completion` to your root command's `subcommands`:
 
@@ -25,9 +25,7 @@ source <(demo completion bash)
 
 The shell loads the generated script directly. There is no completion file to update when the CLI changes.
 
-`bash` is a subcommand that imports its native generator on demand. The generated script completes commands, options, static values and finite parser grammars in Bash without starting the executable. Filesystem templates use Bash's built-in `compgen`, including directory suffixes. Quoted words, escaped spaces and attached values such as `--target=prod` keep their shell quoting. The script uses Bash 3.2-compatible syntax and requires no `bash-completion` package.
-
-The finite parser grammars and runtime fallbacks described in the Zsh section also apply to Bash. Suggesters receive the same context as in-process completion, and unloaded commands delegate to the executable. Ordinary CLI execution does not import the generator.
+The script works with Bash 3.2 and later and requires no `bash-completion` package. Bash handles path completion, including directory suffixes. Quoted words, escaped spaces and attached values such as `--target=prod` keep their shell quoting.
 
 ## Zsh
 
@@ -39,11 +37,7 @@ eval "$(demo completion zsh)"
 
 The script defines a completion function and registers it for `demo` with `compdef`.
 
-`zsh` is a subcommand that imports the native generator on demand. The generated function completes commands, options and static argument values inside Zsh. Filesystem templates use Zsh's `_files`, and `_describe` handles descriptions, quoting, incomplete suffixes and your matcher styles. Ordinary CLI execution does not import the generator.
-
-Finite parser grammars also complete in the shell: literal and nested choices, finite sequences, optional parts, labels and maps, and Standard Schema enums. A choice can include a bare numeric or text branch, such as `choice("auto", int)`. Incremental completions are preserved: a sequence can offer its next literal with no trailing space, then complete the following choice on the next Tab. Bare numeric and text parsers offer no candidates and need no callback.
-
-The generator limits finite expansions to 512 values and 8,192 input prefixes, with additional depth and data-size limits. Larger grammars, sequences containing unrestricted numbers or text, and unbounded repetition use application callbacks. Argument `suggest` functions also use callbacks with the same [`SuggestInit`](../reference/completion.mdx#suggestinit) context as in-process completion. A command's `loadSpec` stays unloaded during generation, and completion inside it delegates to the executable. Command actions never run during completion.
+Zsh handles path completion, descriptions, quoting and your configured matcher styles.
 
 If your configuration does not already initialize [Zsh completion](https://zsh.sourceforge.io/Doc/Release/Completion-System.html#Initialization), add this before that line:
 
@@ -62,17 +56,13 @@ demo completion fish | source
 
 Fish's [`source`](https://fishshell.com/docs/current/cmds/source.html) command reads the script from the pipeline and loads it into the current shell.
 
-`fish` is a subcommand that loads the native completion generator on demand. The generator is a separate module, so ordinary CLI execution does not import it. The generated script registers Fish completion rules for commands, options and static argument suggestions. Fish also completes filesystem templates itself.
-
-Static completion, including the finite parser grammars described in the Zsh section, runs entirely in Fish. Argument `suggest` callbacks and more complex parser-derived values call back into the executable with the same [`SuggestInit`](../reference/completion.mdx#suggestinit) context as in-process completion. A command with `loadSpec` stays unloaded while the script is generated; completion inside it calls the executable to resolve that command's current spec. Command actions never run during completion.
-
 You can inspect the results from an isolated Fish shell:
 
 ```sh
 fish --no-config -c 'demo completion fish | source; complete -C "demo "'
 ```
 
-The native rules track aliases, persistent options and subcommands, name shadowing, option relationships and repeat limits, optional and variadic arguments, attached values, and inherited parser directives. Fish controls matching, quoting, path expansion and display order. As with the other completion scripts, candidate names containing tabs or line breaks cannot be represented in the completion protocol.
+Fish controls matching, quoting, path completion and display order.
 
 ## PowerShell
 
@@ -82,7 +72,7 @@ Add this line to [your profile](https://learn.microsoft.com/en-us/powershell/mod
 demo completion powershell | Out-String | Invoke-Expression
 ```
 
-The native PowerShell generator loads on demand. Static spec structure and finite parser grammars complete in PowerShell without starting the executable. Filesystem templates use PowerShell’s own filename completer, including directory filtering and wildcard matching. Dynamic values, complex parsers and unloaded commands call the executable with the usual completion context. The pipeline combines the generated lines into a script and evaluates it in the current shell. Keep this command in the profile rather than appending its output to the profile.
+The pipeline combines the generated lines into a script and evaluates it in the current shell. Keep this command in the profile rather than appending its output to the profile. PowerShell handles path completion, including directory filtering and wildcard matching.
 
 ## Nushell
 
@@ -96,7 +86,19 @@ mkdir $completion_dir
 demo completion nushell | save --force ($completion_dir | path join demo.nu)
 ```
 
-The native Nushell generator loads on demand and requires Nushell 0.116 or later. Static spec structure and finite parser grammars complete in Nushell without starting the executable. Filesystem templates use Nushell’s built-in path and directory completion. Suggestions respect its configured matcher and incomplete values continue without a space. Existing external completer closures still handle other commands. Dynamic values, complex parsers and unloaded commands call the executable with the usual completion context. Nushell loads user autoload files after `config.nu`, so it loads the newly generated file during the same startup. The startup file is a cache of the installed executable’s current output. See [Nushell startup configuration](https://www.nushell.sh/book/configuration.html#configuration-overview) for the file order.
+Nushell 0.116 or later is required. It loads user autoload files after `config.nu`, so it loads the newly generated file during the same startup. This file is a cache of the installed executable's current output. See [Nushell startup configuration](https://www.nushell.sh/book/configuration.html#configuration-overview) for the file order.
+
+Suggestions respect Nushell's configured matcher. Complete values get a trailing space; incomplete values continue without one. Nushell handles file and directory completion, and existing external completers still handle other commands.
+
+## How completion runs
+
+All five shells complete command names, aliases, options and static suggestions without starting the CLI. File and directory templates use the shell's own completion. Suggestions follow the command's global options, dependencies, conflicts, repeat limits and parser settings.
+
+Values from `choice`, sequences and optional parts can also complete in the shell when their possibilities can be listed in advance. This includes labelled and mapped parsers and Standard Schema enums. A choice such as `choice("auto", int)` offers `auto`; completion does not invent numbers or arbitrary text.
+
+Dynamic `suggest` functions, larger sets of parser values, sequences containing unrestricted numbers or text, and unbounded repetition call the executable for results. Suggesters receive the same [`SuggestInit`](../reference/completion.mdx#suggestinit) as when using `complete` directly. Commands behind `loadSpec` stay unloaded while generating a script; completion inside them calls the executable to load their definitions. Command actions never run during completion.
+
+Suggestion names containing tabs or line breaks cannot be offered by the shell scripts.
 
 ## Troubleshooting
 

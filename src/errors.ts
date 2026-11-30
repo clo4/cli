@@ -40,10 +40,10 @@ export class Problem {
 
 /**
  * A command line the parser can't accept, with every problem it found, in
- * the order `run` prints them. The parser stops at a word it can't read, and
- * reports that alone. Once it has read the whole line, what's missing and
- * what an argument's parser rejected don't depend on each other, so it
- * reports all of it for the user to fix in one go.
+ * the order `run` prints them. An unknown option stops parsing and is
+ * reported with reading problems collected before it. Otherwise the parser
+ * checks the whole line and reports missing inputs and rejected values
+ * together.
  */
 export class ParseError {
   constructor(

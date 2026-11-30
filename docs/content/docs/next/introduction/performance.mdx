@@ -3,7 +3,7 @@ title: Performance
 description: Startup benchmarks, large CLI comparisons and measurement methodology.
 ---
 
-Startup time affects short commands and every shell completion request. The library has no runtime dependencies. For large CLIs, `loadSpec` also avoids constructing commands that a run does not use.
+Startup time affects short commands and completion requests that call the executable. Static suggestions and file paths complete in the shell without starting the CLI. The library has no runtime dependencies. For large CLIs, `loadSpec` also avoids constructing commands that a run does not use.
 
 The [benchmark sources](https://github.com/clo4/cli/tree/main/bench) compare startup and command execution across CLI libraries. Run them locally with `pnpm bench`. [CI records results](https://github.com/clo4/cli/blob/main/.github/workflows/cli-bench.yml) too.
 

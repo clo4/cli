@@ -61,7 +61,7 @@ Commander and citty have no built-in shell completion. oclif provides completion
 
 ## Type inference
 
-`CLI.spec` infers action inputs from plain command objects. Types include positional argument counts, defaults and persistent options inherited by inline commands. A separately defined `CLI.command` infers its own options but cannot infer options from a parent outside its definition.
+`CLI.spec` infers action inputs from plain command objects. Types include positional argument counts, defaults and global options inherited by inline commands. A separately defined `CLI.command` infers its own options but cannot infer options from a parent outside its definition.
 
 Commander offers inference through `@commander-js/extra-typings`. Yargs 18 does not ship types, and the `@types/yargs` package targets Yargs 17. The comparisons here refer to the versions used in this repository: Commander 15.1, citty 0.2.2, Yargs 18.2 and `@oclif/core` 5.1.
 
@@ -69,7 +69,7 @@ Commander offers inference through `@commander-js/extra-typings`. Yargs 18 does 
 
 ## Startup
 
-Short commands and shell completion spend a larger fraction of their time starting up. Every completion request starts a new CLI process.
+Short commands and dynamic completion requests can spend a large fraction of their time starting up. Static suggestions, file paths and parser values that can be listed in advance complete in the shell. Dynamic suggesters, more complex parsers and commands behind `loadSpec` start a CLI process when needed.
 
 In the repository's benchmarks, citty takes 1.6–1.8 times as long as `@clo4/cli` for the measured work. Commander takes 3.4–4.4 times, oclif 16.0–16.2 times and Yargs 18.0–20.7 times. [Performance](./performance.mdx) describes the workload and exclusions.
 

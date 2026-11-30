@@ -17,9 +17,9 @@ Normally, options can appear before or after positional arguments. A wrapper nee
 
 ## Abbreviated subcommands
 
-`subcommandsMatchUniquePrefix: true` lets a visible local subcommand match an unambiguous prefix. With `install` and `info`, `ins` selects `install`, `inf` selects `info`, and `in` is ambiguous.
+`subcommandsMatchUniquePrefix: true` lets a visible subcommand match an unambiguous prefix. With `install` and `info`, `ins` selects `install`, `inf` selects `info`, and `in` is ambiguous.
 
-Hidden and inherited subcommands require exact names. Exact matching is also the default for ordinary subcommands.
+Hidden subcommands require exact names. Exact matching is also the default for visible subcommands.
 
 Combining positional arguments with prefix matching means a value can also look like a command abbreviation. [Spec validation](../guides/testing.mdx#abbreviated-commands-and-positional-arguments) rejects this combination unless explicitly allowed.
 
@@ -31,6 +31,8 @@ For example, `[":", "="]` accepts `--port:3000` and `--port=3000`. A single stri
 
 An attached value ends the values for that use of the option. An option that takes several values needs separate tokens, such as `--size 80 24`.
 
+If an optional argument takes one value, that value must be attached, such as `--color=always`, even when `requiresSeparator` is unset. In `--color always`, the second token is a positional argument or a subcommand name. Short options can attach it directly, such as `-calways`.
+
 ### Requiring a separator
 
 An option's `requiresSeparator` field can require an attached value. `true` accepts any enabled separator. A string requires that particular separator, which must also be enabled by the command's directives.
@@ -40,6 +42,8 @@ With the default separator, `requiresSeparator: true` accepts `--port=3000` and 
 ## Literal option names
 
 Conventional short options chain: `-abc` can mean `-a -b -c`. `flagsArePosixNoncompliant: true` disables that interpretation and reads names such as `-name` literally.
+
+Option names still need a leading dash. Bare names such as `name`, names starting with `+` or `/`, and a lone `-` cannot name options. Subcommand names cannot start with a dash.
 
 This directive also treats unrecognized option-like tokens as positional arguments. The command still needs enough positional capacity to accept them.
 
