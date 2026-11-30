@@ -10,8 +10,8 @@
 import type { Arg, Option, SingleOrArray, Spec, Subcommand } from "./types.js";
 import { argName, maxArgs, minArgs } from "./args.js";
 import { assert, makeArray } from "./util.js";
-import { directivesAt, findOption, inPlaceOf, optionsAt, stubKeys, tokenReader } from "./parse.js";
-import type { Directives, Token } from "./parse.js";
+import { classify, directivesAt, findOption, inPlaceOf, optionsAt, read, stubKeys } from "./parse.js";
+import type { Directives, Entry } from "./parse.js";
 import { formsOf, writeForm } from "./forms.js";
 import type { OptionForm } from "./forms.js";
 import { optionToString, shownDescription } from "./help.js";
@@ -280,17 +280,18 @@ interface OptionUse {
 }
 
 /**
- * What the parser read a word as, for a message. `path` is the command the
- * word came after.
+ * What the parser read a word as, from its entries, for a message. `path` is
+ * the command the word came after.
  */
-function describeToken(token: Token, path: readonly Subcommand[]): string {
-  switch (token.kind) {
+function describeEntries(entries: readonly Entry[], path: readonly Subcommand[]): string {
+  const [first] = entries;
+  switch (first.kind) {
     case "separator":
       return "the end of options, '--'";
-    case "subcommand":
-      return `the subcommand ${namedArrayToString(...path, token.command)}`;
-    case "options": {
-      const { uses } = token;
+    case "command":
+      return `the subcommand ${namedArrayToString(...path, first.command)}`;
+    case "option": {
+      const uses = entries.filter((entry) => entry.kind === "option");
       if (!uses.some(({ option }) => option)) {
         return "an option that doesn't exist";
       }
@@ -300,15 +301,15 @@ function describeToken(token: Token, path: readonly Subcommand[]): string {
       return names.length === 1 ? `the option ${names[0]}` : `the options ${names.join(", ")}`;
     }
     case "value":
-      return `a value of the option ${namedArrayToString(token.option)}`;
+      return `a value of the option ${namedArrayToString(first.option)}`;
     case "argument":
       return "an argument";
   }
 }
 
 /** Whether the parser read a word as `option` alone. */
-function readsAs(token: Token, option: Option): boolean {
-  return token.kind === "options" && token.uses.length === 1 && token.uses[0].option === option;
+function readsAs(entries: readonly Entry[], option: Option): boolean {
+  return entries.length === 1 && entries[0].kind === "option" && entries[0].option === option;
 }
 
 /**
@@ -352,18 +353,16 @@ async function assertOptionFormsReadBack(walk: SpecWalk): Promise<void> {
     const values = everyValue(option, visit.placeholder);
     for (const form of forms) {
       const words = writeForm(form, values);
-      const reader = tokenReader(root);
-      for (const word of before) {
-        await reader.read(word);
-      }
       // A name joined to its value by a separator is a word by itself too.
-      const name = form.join ? await reader.peek(form.name) : null;
-      const first = await reader.read(words[0]);
+      const name = form.join ? classify(await read(root, before, true), form.name) : null;
+      const line = await read(root, [...before, ...words], true);
+      const word = (index: number) => line.tape.filter((entry) => entry.word === before.length + index);
+      const first = word(0);
       // Without a join, the first word is the name.
-      const token = name ?? first;
+      const entries = name ?? first;
       assert(
-        readsAs(token, option),
-        `${where} has the name '${form.name}', but the parser reads it as ${describeToken(token, path)}`,
+        readsAs(entries, option),
+        `${where} has the name '${form.name}', but the parser reads it as ${describeEntries(entries, path)}`,
       );
       const written = `${where} is written '${optionToString(option, [form])}'`;
       if (form.join) {
@@ -374,17 +373,17 @@ async function assertOptionFormsReadBack(walk: SpecWalk): Promise<void> {
         );
       }
       if (form.join !== null) {
-        const joined = first.kind === "options" && first.attached !== null;
+        const joined = first[0].kind === "option" && first[0].value !== undefined;
         assert(
           readsAs(first, option) && joined,
-          `${written}, but the parser reads '${words[0]}' as ${describeToken(first, path)}${joined ? "" : " without a value"}`,
+          `${written}, but the parser reads '${words[0]}' as ${describeEntries(first, path)}${joined ? "" : " without a value"}`,
         );
       }
       for (let index = 1; index < words.length; index++) {
-        const token = await reader.read(words[index]);
+        const entries = word(index);
         assert(
-          token.kind === "value" && token.option === option,
-          `${written}, but in '${words.join(" ")}' the parser reads '${words[index]}' as ${describeToken(token, path)}`,
+          entries[0].kind === "value" && entries[0].option === option,
+          `${written}, but in '${words.join(" ")}' the parser reads '${words[index]}' as ${describeEntries(entries, path)}`,
         );
       }
     }
@@ -789,19 +788,16 @@ const specChecks: readonly SpecCheck[] = [
     async check(walk) {
       const root = walk.spec as Spec;
       for (const { path, command, words: before } of walk.commands) {
-        const reader = tokenReader(root);
-        for (const word of before) {
-          await reader.read(word);
-        }
+        const line = await read(root, before, true);
         for (const subcommand of makeArray(command.subcommands)) {
           for (const name of makeArray(subcommand.name)) {
-            const token = await reader.peek(name);
-            if (token.kind === "subcommand" && token.command === subcommand) {
+            const entries = classify(line, name);
+            if (entries[0].kind === "command" && entries[0].command === subcommand) {
               continue;
             }
             assert(
               false,
-              `${describeCommand([...path, subcommand])} has the name '${name}', but the parser reads it as ${describeToken(token, path)}`,
+              `${describeCommand([...path, subcommand])} has the name '${name}', but the parser reads it as ${describeEntries(entries, path)}`,
             );
           }
         }

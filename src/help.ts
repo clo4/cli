@@ -1,13 +1,31 @@
-import type { Action, ActionInit, Arg, CommandPath, Option, NonEmptyArray, Subcommand } from "./types.js";
+import type {
+  Action,
+  ActionInit,
+  Arg,
+  CommandPath,
+  Option,
+  NonEmptyArray,
+  Spec,
+  Subcommand,
+} from "./types.js";
 import type { Suggestion } from "./completion/types.js";
 import { closestChoice } from "./closest.js";
 import { formsOf } from "./forms.js";
 import type { OptionForm } from "./forms.js";
-import type { DidYouMean, Problem } from "./errors.js";
-import { directivesAt, findOption, loadedPath, optionsAt, readNames } from "./parse.js";
-import type { NamesRead } from "./parse.js";
+import type { DidYouMean } from "./errors.js";
+import {
+  directivesAt,
+  directivesOf,
+  findCommand,
+  findOption,
+  load,
+  loadedPath,
+  optionsAt,
+  unmatched,
+} from "./parse.js";
+import { Problem } from "./errors.js";
 import { describeParser } from "./description.js";
-import { argName, leadingDefaults } from "./args.js";
+import { argName, leadingDefaults, maxArgs } from "./args.js";
 import { asArray, print, printError } from "./util.js";
 
 // Help uses plain loops instead of array callbacks. V8 compiles each function
@@ -119,12 +137,44 @@ export const helpCommand: Subcommand = {
   },
 };
 
+/** Where the names after the help command lead. See {@link helpNames}. */
+export interface NamesRead {
+  /** The commands from the root to the last one the names entered. */
+  path: CommandPath;
+  /** The problem the parser reports if a name is an unknown or ambiguous command. */
+  error: Problem | null;
+  /** The subcommands the next name can lead to, hidden ones included. Empty once the names have ended. */
+  subcommands: readonly Subcommand[];
+}
+
 /**
- * Where `names`, the arguments of the help command that ends `path`, lead:
- * the parser reads them in place of `help`.
+ * Where `names`, the arguments of the help command that ends `path`, lead.
+ * The parser reads them in place of `help`, where no option can be: each
+ * name of a subcommand enters it, and the names end at the first one that
+ * doesn't. That name is an error where the parser reports it as an unknown or
+ * ambiguous command: where the command has subcommands and takes no
+ * arguments. Otherwise it's an argument, and the names after it are ignored.
  */
-export function helpNames(path: CommandPath, names: readonly string[]): Promise<NamesRead> {
-  return readNames(path.slice(0, -1) as unknown as CommandPath, names);
+export async function helpNames(path: CommandPath, names: readonly string[]): Promise<NamesRead> {
+  const commands = path.slice(0, -1) as [Spec, ...Subcommand[]];
+  let directives = directivesAt(commands);
+  for (const name of names) {
+    const command = commands[commands.length - 1];
+    const prefix = directives.subcommandsMatchUniquePrefix;
+    const next = findCommand(command, name, prefix);
+    if (next === null) {
+      let error: Problem | null = null;
+      if (command.subcommands?.length && maxArgs(command.args) === 0) {
+        const { message, didYouMean } = unmatched(command, name, prefix);
+        error = new Problem({ path: [...commands] }, message, didYouMean);
+      }
+      return { path: commands, error, subcommands: [] };
+    }
+    const loaded = await load(next);
+    commands.push(loaded);
+    directives = directivesOf(loaded, directives);
+  }
+  return { path: commands, error: null, subcommands: commands[commands.length - 1].subcommands ?? [] };
 }
 
 /** Print the help of the command the help command's names led to, or the error they ended in. */

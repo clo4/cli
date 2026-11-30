@@ -4,8 +4,8 @@ import { run as runAndSetExitCode } from "../src/run.js";
 import { testSpec } from "../src/testing.js";
 import type { OptionArgs, Spec, Subcommand } from "../src/types.js";
 import { host } from "../src/host.js";
-import { analyze } from "../src/analyze.js";
-import type { Token } from "../src/parse.js";
+import { read } from "../src/parse.js";
+import type { Entry } from "../src/parse.js";
 
 /**
  * Runs the spec checks with these function-style step names on `spec`, through
@@ -99,9 +99,9 @@ export function run(spec: Spec, argv: readonly string[]): Promise<number> {
   return runAndSetExitCode(spec, { argv, setExitCode: false });
 }
 
-/** The token the parser reads `word` as when it comes after `before`. */
-export async function readToken(spec: Spec, before: readonly string[], word: string): Promise<Token> {
-  return (await analyze(spec, [...before, word])).tokens.at(-1)!;
+/** What the parser reads `word` as when it comes after `before`: an entry, or one for each of chained options. */
+export async function readEntries(spec: Spec, before: readonly string[], word: string): Promise<Entry[]> {
+  return (await read(spec, [...before, word], true)).tape.filter((entry) => entry.word === before.length);
 }
 
 /**

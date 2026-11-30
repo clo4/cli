@@ -10,12 +10,72 @@
  * @module
  */
 
-import type { Spec } from "./types.js";
+import type { Arg, Option, Spec, Subcommand } from "./types.js";
+import { argAt } from "./args.js";
 import { ParseError } from "./errors.js";
-import { tokenReader } from "./parse.js";
-import type { ParseResult, Token } from "./parse.js";
+import { finish, read } from "./parse.js";
+import type { Entry, Line, ParseResult } from "./parse.js";
 
-export type { ParseResult, Token };
+export type { ParseResult };
+
+/** What the parser read one token of the command line as. */
+export type Token =
+  | { kind: "subcommand"; command: Subcommand }
+  /**
+   * One option, or several chained short options, in the order used, each
+   * with the option its name refers to, or null if none does. `attached` is
+   * the value after the last, valid or not: where it starts, the separator
+   * before it, which is "" if there's none, and the argument it's for, which
+   * is undefined if the option takes none.
+   */
+  | {
+      kind: "options";
+      uses: readonly { readonly option: Option | null; readonly name: string }[];
+      attached: { start: number; separator: string; arg: Arg | undefined } | null;
+    }
+  /** `--`, the end of options. */
+  | { kind: "separator" }
+  /** A value of the option before it, for `arg`. */
+  | { kind: "value"; option: Option; arg: Arg | undefined }
+  /** A positional argument of the command, for `arg`, or for none if the command has no room for it. */
+  | { kind: "argument"; arg: Arg | undefined };
+
+/** The token of each word of `line`, from the entries the parser read it as. */
+function tokens(line: Line): Token[] {
+  const tokens: Token[] = [];
+  const command = line.path[line.path.length - 1];
+  let values = 0;
+  let args = 0;
+  let last: Entry | undefined;
+  for (const entry of line.tape) {
+    if (entry.kind === "option") {
+      const token = last?.word === entry.word ? tokens[tokens.length - 1] : undefined;
+      const use = { option: entry.option, name: entry.name };
+      const attached =
+        entry.value === undefined
+          ? null
+          : { start: entry.start!, separator: entry.separator!, arg: argAt(entry.option?.args, 0) };
+      if (token?.kind === "options") {
+        token.uses = [...token.uses, use];
+        token.attached = attached;
+      } else {
+        tokens.push({ kind: "options", uses: [use], attached });
+      }
+      values = entry.value === undefined ? 0 : 1;
+    } else if (entry.kind === "value") {
+      tokens.push({ kind: "value", option: entry.option, arg: argAt(entry.option.args, values++) });
+    } else if (entry.kind === "argument") {
+      // Arguments are the selected command's, since no subcommand follows one.
+      tokens.push({ kind: "argument", arg: argAt(command.args, args++) });
+    } else if (entry.kind === "command") {
+      tokens.push({ kind: "subcommand", command: entry.command });
+    } else {
+      tokens.push({ kind: "separator" });
+    }
+    last = entry;
+  }
+  return tokens;
+}
 
 /** Something the parser can't accept about a command line, and where it is. */
 export interface Problem {
@@ -49,13 +109,10 @@ export interface Analysis {
  * Rejects only if a `loadSpec` does.
  */
 export async function analyze(spec: Spec, argv: readonly string[]): Promise<Analysis> {
-  const reader = tokenReader(spec);
-  const tokens: Token[] = [];
-  for (const word of argv) {
-    tokens.push(await reader.read(word));
-  }
+  const line = await read(spec, argv, true);
+  const byWord = tokens(line);
   try {
-    return { tokens, problems: [], result: await reader.finish() };
+    return { tokens: byWord, problems: [], result: await finish(line) };
   } catch (error) {
     if (!(error instanceof ParseError)) {
       throw error;
@@ -65,6 +122,6 @@ export async function analyze(spec: Spec, argv: readonly string[]): Promise<Anal
       token: context.token,
       start: context.start,
     }));
-    return { tokens, problems, result: null };
+    return { tokens: byWord, problems, result: null };
   }
 }

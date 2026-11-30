@@ -5,7 +5,7 @@ import { getHelp } from "../src/help.js";
 import type { HelpConfig } from "../src/help.js";
 import { help, helpCommand } from "../src/index.js";
 import { readNext } from "../src/completion/resolve.js";
-import { parse, tokenReader } from "../src/parse.js";
+import { parse, read } from "../src/parse.js";
 import * as Testing from "../src/testing.js";
 import type { ActionInit, NonEmptyArray, Spec, Subcommand } from "../src/types.js";
 import { asArray } from "../src/util.js";
@@ -13,7 +13,7 @@ import { TIMEOUT, caseNumbers, caseSeed, report } from "./fuzz/cases.js";
 import { OPTION_NAMES, generator } from "./fuzz/generate.js";
 import { difference, nextDifference } from "./fuzz/snapshot.js";
 import type { Outcome } from "./fuzz/snapshot.js";
-import { captureConsole, readToken, run, runSpecCheck } from "./helpers.js";
+import { captureConsole, readEntries, run, runSpecCheck } from "./helpers.js";
 
 /** How a `loadSpec` gives its command: as it is, or as a promise of it. */
 type Wrap = (command: Subcommand) => Subcommand | Promise<Subcommand>;
@@ -385,10 +385,9 @@ test("loadSpec: reading words one at a time waits for a loadSpec that gives a pr
       { name: "sub", loadSpec: () => Promise.resolve({ name: "sub", options: [{ name: "--force" }] }) },
     ],
   };
-  const reader = tokenReader(spec);
-  expect((await reader.read("sub")).kind).toBe("subcommand");
-  expect(await reader.read("--force")).toMatchObject({ kind: "options" });
-  expect((await readToken(spec, ["sub"], "--force")).kind).toBe("options");
+  const line = await read(spec, ["sub", "--force"]);
+  expect(line.tape.map((entry) => entry.kind)).toEqual(["command", "option"]);
+  expect((await readEntries(spec, ["sub"], "--force"))[0]).toMatchObject({ kind: "option", name: "--force" });
 });
 
 test("loadSpec: the command on the path has what the parent read, over what loaded", async () => {

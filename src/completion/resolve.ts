@@ -1,18 +1,20 @@
 /** What the word being completed can be, as the parser reads the line before it. */
 import type { Arg, Option, OptionArgs, Spec, Subcommand } from "../types.js";
 import type { SuggestInit } from "./types.js";
-import { argAt } from "../args.js";
+import { argAt, minArgs } from "../args.js";
 import { formsOf, separatorProblem } from "../forms.js";
 import type { OptionForm } from "../forms.js";
 import {
+  classify,
+  directivesAt,
   findOption,
+  firstUses,
   optionsAllowed,
   optionsAt,
   read,
   reader,
   room,
   subcommandsAllowed,
-  tokenOf,
 } from "../parse.js";
 import type { Directives, Line } from "../parse.js";
 import { asArray } from "../util.js";
@@ -71,36 +73,34 @@ export interface UsableOption {
   used: boolean;
 }
 
-/** Whether using `option` next would go over its repeat limit or break an `exclusiveOn` rule. */
+/**
+ * Whether using `option` next would go over its repeat limit or break an
+ * `exclusiveOn` rule: its own, or one of an option used, which means what it
+ * means where that option was first used.
+ */
 function conflicts(s: Line, option: Option): boolean {
-  const uses = s.used.get(option);
-  if (
-    uses !== undefined &&
-    typeof option.isRepeatable === "number" &&
-    uses.each.length >= option.isRepeatable
-  ) {
+  const uses = s.uses.get(option);
+  if (uses !== undefined && typeof option.isRepeatable === "number" && uses.length >= option.isRepeatable) {
     return true;
   }
-  if (s.banned?.has(option)) {
+  const isUsed = (other: Option | null) => other !== null && s.uses.has(other);
+  if ((option.exclusiveOn ?? []).some((name) => isUsed(findOption(s.path, name)))) {
     return true;
   }
-  for (const name of option.exclusiveOn ?? []) {
-    const excluded = findOption(s.path, name);
-    if (excluded !== null && s.used.has(excluded)) {
-      return true;
-    }
-  }
-  return false;
+  return firstUses(s.tape).some(({ option: used, depth }) => {
+    const at = s.path.slice(0, depth + 1);
+    return (used.exclusiveOn ?? []).some((name) => findOption(at, name) === option);
+  });
 }
 
 /** The options the next word can use. See {@link NextToken.options}. */
-function usableOptions(s: Line): UsableOption[] {
+function usableOptions(s: Line, directives: Directives): UsableOption[] {
   const usable: UsableOption[] = [];
   const { local, persistent } = optionsAt(s.path);
   for (const option of local.concat(persistent)) {
-    const forms = formsOf(option, s.directives, (name) => findOption(s.path, name) === option);
+    const forms = formsOf(option, directives, (name) => findOption(s.path, name) === option);
     if (forms.length > 0 && !conflicts(s, option)) {
-      usable.push({ option, forms, used: s.used.has(option) });
+      usable.push({ option, forms, used: s.uses.has(option) });
     }
   }
   return usable;
@@ -112,19 +112,20 @@ function usableOptions(s: Line): UsableOption[] {
  * stands when they're asked for.
  */
 function next(s: Line, partial: string): NextToken {
+  const directives = directivesAt(s.path);
   const open = room(s) ? s.open! : null;
   const command = s.path[s.path.length - 1];
   let attached: NextToken["attached"] = null;
   let partialIsOption = false;
   if (partial !== "" && optionsAllowed(s)) {
-    const token = tokenOf(s, partial);
-    partialIsOption = token.kind === "options" || token.kind === "separator";
-    if (token.kind === "options" && token.attached) {
-      // Completion offers values only for a value the option accepts there.
-      const { start, separator, arg } = token.attached;
-      const { option, name } = token.uses[token.uses.length - 1];
-      if (option && arg && separatorProblem(option, name, separator, s.directives) === null) {
-        attached = { option, arg, prefix: partial.slice(0, start), value: partial.slice(start) };
+    const entries = classify(s, partial);
+    const last = entries[entries.length - 1];
+    partialIsOption = entries[0].kind === "option" || entries[0].kind === "separator";
+    // Completion offers values only for a value the option accepts there.
+    if (last.kind === "option" && last.value !== undefined && last.option !== null) {
+      const arg = argAt(last.option.args, 0);
+      if (arg && separatorProblem(last.option, last.name, last.separator!, directives) === null) {
+        attached = { option: last.option, arg, prefix: partial.slice(0, last.start), value: last.value };
       }
     }
   }
@@ -138,17 +139,17 @@ function next(s: Line, partial: string): NextToken {
       // The spec's types say what each value is. Here every value is a string.
       options: reader(s, null) as OptionArgs,
     },
-    directives: s.directives,
+    directives,
     optionsAllowed: optionsAllowed(s),
     subcommands: () =>
       (subcommands ??= subcommandsAllowed(s)
         ? (command.subcommands ?? []).map((sub) => ({ command: sub, names: asArray(sub.name) }))
         : []),
-    options: () => (options ??= optionsAllowed(s) ? usableOptions(s) : []),
+    options: () => (options ??= optionsAllowed(s) ? usableOptions(s, directives) : []),
     value: open && {
-      option: open.option,
-      arg: argAt(open.option.args, open.use.typed),
-      required: open.use.typed < open.needs,
+      option: open.entry.option,
+      arg: argAt(open.entry.option.args, open.typed),
+      required: open.typed < minArgs(open.entry.option.args),
     },
     arg: open ? undefined : argAt(command.args, s.args.length),
     attached,

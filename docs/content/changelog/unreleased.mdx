@@ -21,7 +21,7 @@ title: "Unreleased"
   - `requiresSubcommand` is removed. A command with subcommands and no `args` already reports a word that names none of them, and one without an action prints its help.
   - Option names start with a dash. `+x`, `/x` and options named `-` or `+` are removed. In literal mode, only a word starting with a dash is looked up as an option.
   - The `options` map on what an action reads is removed. Read options with `has`, `get`, `all` and `count`.
-  - `exclusiveOn` is checked when the second option is used, whichever of the two lists the other.
+  - Every problem with a line is reported together. Only a word that names no option stops the line, and then what was wrong before it is reported too.
 - Spec checks for the parser's rules: no option below a persistent option has one of its names, an option's optional argument is its only argument unless it's variadic, and option names start with a dash while subcommand names don't. The checks for refs, `requiresSubcommand` and names shared with a parent's options are removed.
 
 ## Added

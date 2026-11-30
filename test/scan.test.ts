@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
 
 import { readNext } from "../src/completion/resolve.js";
-import { parse, readNames } from "../src/parse.js";
+import { parse } from "../src/parse.js";
+import { helpNames } from "../src/help.js";
 import type { Arg, Option, Spec, Subcommand } from "../src/types.js";
-import { map, readToken, usedOptions } from "./helpers.js";
+import { map, readEntries, usedOptions } from "./helpers.js";
 
 // What each problem the parser finds says.
 const unknownOption = /looks like a flag, but is unknown/;
@@ -165,20 +166,14 @@ test("readNext: skips unknown options", async () => {
   const a: Option = { name: "-a" };
   const spec: Spec = { name: "test", args: [{ name: "first" }, { name: "second" }], options: [a] };
   const input = ["--nope", "--nope=value", "-zaz", "arg"];
-  expect(await readToken(spec, [], "--nope")).toEqual({
-    kind: "options",
-    uses: [{ option: null, name: "--nope" }],
-    attached: null,
-  });
-  expect(await readToken(spec, input.slice(0, 2), "-zaz")).toEqual({
-    kind: "options",
-    uses: [
-      { option: null, name: "-z" },
-      { option: a, name: "-a" },
-      { option: null, name: "-z" },
-    ],
-    attached: null,
-  });
+  expect(await readEntries(spec, [], "--nope")).toEqual([
+    { kind: "option", word: 0, depth: 0, name: "--nope", option: null },
+  ]);
+  expect(await readEntries(spec, input.slice(0, 2), "-zaz")).toEqual([
+    { kind: "option", word: 2, depth: 0, name: "-z", option: null },
+    { kind: "option", word: 2, depth: 0, name: "-a", option: a },
+    { kind: "option", word: 2, depth: 0, name: "-z", option: null },
+  ]);
   expect((await readNext(spec, input, "")).arg).toBe((spec.args as Arg[])[1]);
 });
 
@@ -191,12 +186,19 @@ test("readNext: keeps counting arguments past the maximum", async () => {
 test("readNext: a value attached to an option without args isn't an argument", async () => {
   const flag: Option = { name: "--flag" };
   const spec: Spec = { name: "test", args: { name: "a" }, options: [flag] };
-  // The token keeps the value the parser split off. The problem says it's wrong.
-  expect(await readToken(spec, [], "--flag=value")).toEqual({
-    kind: "options",
-    uses: [{ option: flag, name: "--flag" }],
-    attached: { start: 7, separator: "=", arg: undefined },
-  });
+  // The entry keeps the value the parser split off. The problem says it's wrong.
+  expect(await readEntries(spec, [], "--flag=value")).toEqual([
+    {
+      kind: "option",
+      word: 0,
+      depth: 0,
+      name: "--flag",
+      option: flag,
+      value: "value",
+      start: 7,
+      separator: "=",
+    },
+  ]);
   expect((await readNext(spec, ["--flag=value"], "")).arg).toBe(spec.args);
 });
 
@@ -204,11 +206,9 @@ test("readNext: keeps reading past missing and repeated option values", async ()
   const out: Option = { name: "--out", args: {} };
   const verbose: Option = { name: "-v", isRepeatable: 1 };
   const spec: Spec = { name: "test", options: [out, verbose] };
-  expect(await readToken(spec, ["-v"], "-v")).toEqual({
-    kind: "options",
-    uses: [{ option: verbose, name: "-v" }],
-    attached: null,
-  });
+  expect(await readEntries(spec, ["-v"], "-v")).toEqual([
+    { kind: "option", word: 1, depth: 0, name: "-v", option: verbose },
+  ]);
   const next = await readNext(spec, ["-v", "-v", "--out"], "");
   // -v can be used once, so the second use doesn't make it usable again.
   expect(next.options().map((usable) => usable.option)).toEqual([out]);
@@ -276,47 +276,40 @@ test("readNext: reports the directives in effect for the final command", async (
   });
 });
 
-test("a token: a chain keeps each name, and the option it refers to, if any", async () => {
+test("an entry: a chain is an entry for each name, with the option it refers to, if any", async () => {
   const a: Option = { name: "-a" };
   const b: Option = { name: "-b" };
-  expect(await readToken({ name: "test", options: [a, b] }, [], "-axb")).toEqual({
-    kind: "options",
-    uses: [
-      { option: a, name: "-a" },
-      { option: null, name: "-x" },
-      { option: b, name: "-b" },
-    ],
-    attached: null,
-  });
+  expect(await readEntries({ name: "test", options: [a, b] }, [], "-axb")).toEqual([
+    { kind: "option", word: 0, depth: 0, name: "-a", option: a },
+    { kind: "option", word: 0, depth: 0, name: "-x", option: null },
+    { kind: "option", word: 0, depth: 0, name: "-b", option: b },
+  ]);
 });
 
-test("a token: says what each kind of word is read as", async () => {
+test("an entry: says what each kind of word is read as", async () => {
   const dir: Arg = { name: "dir" };
   const out: Option = { name: "--out", args: dir };
-  const sub: Subcommand = { name: "sub" };
+  const sub: Subcommand = { name: "sub", options: [{ name: "--force" }] };
   const file: Arg = { name: "file", isVariadic: true };
   const spec: Spec = { name: "test", args: file, options: [out], subcommands: [sub] };
-  expect(await readToken(spec, [], "--")).toEqual({ kind: "separator" });
-  expect(await readToken(spec, [], "sub")).toEqual({ kind: "subcommand", command: sub });
-  expect(await readToken(spec, [], "--out=a")).toEqual({
-    kind: "options",
-    uses: [{ option: out, name: "--out" }],
-    attached: { start: 6, separator: "=", arg: dir },
-  });
-  expect(await readToken(spec, ["--out"], "a")).toEqual({ kind: "value", option: out, arg: dir });
-  expect(await readToken(spec, ["--out"], "--nope")).toEqual({ kind: "value", option: out, arg: dir });
-  expect(await readToken(spec, [], "a")).toEqual({ kind: "argument", arg: file });
-  expect(await readToken(spec, ["--"], "--out")).toEqual({ kind: "argument", arg: file });
-  expect(await readToken(spec, [], "--nope")).toEqual({
-    kind: "options",
-    uses: [{ option: null, name: "--nope" }],
-    attached: null,
-  });
-});
-
-test("a token: an argument past the command's last is for none", async () => {
-  const spec: Spec = { name: "test", args: { name: "only" } };
-  expect(await readToken(spec, ["one"], "two")).toEqual({ kind: "argument", arg: undefined });
+  expect(await readEntries(spec, [], "--")).toEqual([{ kind: "separator", word: 0 }]);
+  expect(await readEntries(spec, [], "sub")).toEqual([{ kind: "command", word: 0, command: sub }]);
+  expect(await readEntries(spec, [], "--out=a")).toEqual([
+    { kind: "option", word: 0, depth: 0, name: "--out", option: out, value: "a", start: 6, separator: "=" },
+  ]);
+  expect(await readEntries(spec, ["--out"], "a")).toEqual([
+    { kind: "value", word: 1, option: out, value: "a" },
+  ]);
+  expect(await readEntries(spec, ["--out"], "--nope")).toEqual([
+    { kind: "value", word: 1, option: out, value: "--nope" },
+  ]);
+  expect(await readEntries(spec, [], "a")).toEqual([{ kind: "argument", word: 0, value: "a" }]);
+  expect(await readEntries(spec, ["--"], "--out")).toEqual([{ kind: "argument", word: 1, value: "--out" }]);
+  expect(await readEntries(spec, [], "--nope")).toEqual([
+    { kind: "option", word: 0, depth: 0, name: "--nope", option: null },
+  ]);
+  // An option of a subcommand is at the subcommand's depth.
+  expect((await readEntries(spec, ["sub"], "--force"))[0]).toMatchObject({ kind: "option", depth: 1 });
 });
 
 test("readNext: lists the options the next word can use, with the names that read as each", async () => {
@@ -336,7 +329,10 @@ test("readNext: lists the options the next word can use, with the names that rea
   expect((await readNext(spec, ["--"], "")).options()).toEqual([]);
 });
 
-test("readNames: reads names of subcommands the way the parser reads a command line", async () => {
+test("helpNames: reads the names after help the way the parser reads a command line", async () => {
+  // The names after a help command below the end of `path`.
+  const readNames = (path: readonly [Spec, ...Subcommand[]], names: readonly string[]) =>
+    helpNames([...path, { name: "help" }], names);
   const add: Subcommand = { name: "add" };
   const remote: Subcommand = { name: "remote", subcommands: [add] };
   const open: Subcommand = { name: "open", args: { name: "file" } };

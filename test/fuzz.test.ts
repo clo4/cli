@@ -10,7 +10,7 @@ import { expect, test, vi } from "vitest";
 import { complete } from "../src/completion/index.js";
 import { ParseError } from "../src/errors.js";
 import { readNext } from "../src/completion/resolve.js";
-import { findOption, parse, tokenReader } from "../src/parse.js";
+import { findOption, finish, parse, read } from "../src/parse.js";
 import type { Directives } from "../src/parse.js";
 import type { NextToken } from "../src/completion/resolve.js";
 import { formStart } from "../src/forms.js";
@@ -21,7 +21,7 @@ import { TIMEOUT, caseNumbers, caseSeed, report } from "./fuzz/cases.js";
 import { OPTION_NAMES, generator, shrink } from "./fuzz/generate.js";
 import type { GenerateOptions } from "./fuzz/generate.js";
 import { attempt, difference } from "./fuzz/snapshot.js";
-import { readToken, specCheckError, usedOptions } from "./helpers.js";
+import { readEntries, specCheckError, usedOptions } from "./helpers.js";
 
 vi.setConfig({ testTimeout: TIMEOUT });
 
@@ -89,17 +89,13 @@ async function usedNames(
   path: readonly (Spec | Subcommand)[],
 ): Promise<Set<string>> {
   const names = new Set<string>();
-  const reader = tokenReader(spec);
-  for (const word of input) {
-    const token = await reader.read(word);
-    if (token.kind !== "options") {
+  for (const entry of (await read(spec, input, true)).tape) {
+    if (entry.kind !== "option") {
       continue;
     }
-    for (const { option } of token.uses) {
-      for (const name of asArray(option?.name)) {
-        if (findOption(path, name) === option) {
-          names.add(name);
-        }
+    for (const name of asArray(entry.option?.name)) {
+      if (findOption(path, name) === entry.option) {
+        names.add(name);
       }
     }
   }
@@ -183,13 +179,9 @@ test("readNext and parse keep their invariants on random specs", async () => {
   }
 });
 
-/** Parse `input` with a token reader, one word at a time. */
+/** Parse `input` the way analysis does: reading every word, even past one that names no option. */
 async function readAndFinish(input: readonly string[], spec: Spec) {
-  const reader = tokenReader(spec);
-  for (const word of input) {
-    await reader.read(word);
-  }
-  return reader.finish();
+  return finish(await read(spec, input, true));
 }
 
 /** Where a problem is, from the outcome of a parse that threw. */
@@ -201,7 +193,7 @@ function where(outcome: Awaited<ReturnType<typeof attempt>>): string {
   return JSON.stringify(problems.map((p) => [p.context.token, p.context.start]));
 }
 
-test("a token reader finishes the line the way parse does", async () => {
+test("a lenient read finishes the line the way parse does", async () => {
   const property = async (spec: Spec, input: string[]) => {
     const parsed = await attempt(parse, input, spec);
     const read = await attempt(readAndFinish, input, spec);
@@ -449,8 +441,8 @@ async function offeredButMisread(spec: Spec, before: string[]): Promise<string |
       if (!offered.has(name)) {
         continue;
       }
-      const token = await readToken(spec, before, name);
-      if (token.kind !== "subcommand" || token.command !== command) {
+      const [entry] = await readEntries(spec, before, name);
+      if (entry.kind !== "command" || entry.command !== command) {
         return `subcommand ${JSON.stringify(name)} is offered, but isn't read as that subcommand`;
       }
     }
@@ -461,8 +453,8 @@ async function offeredButMisread(spec: Spec, before: string[]): Promise<string |
       if (!offered.has(word)) {
         continue;
       }
-      const read = await readToken(spec, before, word);
-      if (read.kind !== "options" || read.uses.length !== 1 || read.uses[0].option !== option) {
+      const entries = await readEntries(spec, before, word);
+      if (entries.length !== 1 || entries[0].kind !== "option" || entries[0].option !== option) {
         return `option ${JSON.stringify(word)} is offered, but isn't read as that option`;
       }
     }
@@ -475,13 +467,13 @@ async function enteredButNotListed(spec: Spec, input: readonly string[]): Promis
   for (let i = 0; i < input.length; i++) {
     const before = input.slice(0, i);
     const word = input[i];
-    const token = await readToken(spec, before, word);
-    if (token.kind !== "subcommand" || !asArray(token.command.name).includes(word)) {
+    const [entry] = await readEntries(spec, before, word);
+    if (entry.kind !== "command" || !asArray(entry.command.name).includes(word)) {
       continue;
     }
     const listed = (await readNext(spec, before, ""))
       .subcommands()
-      .some(({ command, names }) => command === token.command && names.includes(word));
+      .some(({ command, names }) => command === entry.command && names.includes(word));
     if (!listed) {
       return `word ${i}, ${JSON.stringify(word)}, enters a subcommand that readNext doesn't list by that name`;
     }
