@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 
 import * as CLI from "../src/index.js";
-import { describeParser, parserCompletions } from "../src/description.js";
+import { describeParser } from "../src/description.js";
+import { parserCompletions } from "../src/completion/parser.js";
 import type { StandardSchemaV1 } from "../src/types.js";
 import { captureConsole, run } from "./helpers.js";
 

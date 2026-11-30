@@ -2,8 +2,6 @@
  * What an argument's parser says about the values it takes. Help, completion,
  * the "did you mean" line of a rejected value and the spec checks all read it
  * from {@link describeParser}, so they describe a parser the same way.
- * Completion also asks {@link parserCompletions} what a partly typed value
- * could become, which only completion needs.
  *
  * A built-in parser describes itself. Any other Standard
  * Schema is described by the JSON Schema it gives, if it gives one.
@@ -11,11 +9,9 @@
  * @module
  */
 
-import type { Arg, StandardSchemaV1, Suggestion } from "./types.js";
+import type { Arg, StandardSchemaV1 } from "./types.js";
 import {
-  accepts,
   choicesOf,
-  completionsOf,
   describeChoice,
   describeRange,
   isParser,
@@ -70,26 +66,6 @@ function builtIn(parser: Parser<unknown>): ParserDescription {
     // A choice with a parser among its values lists each one, like `auto | <int>`.
     constraint: described.constraint ?? listOf(parser) ?? [patternOf(parser)],
   };
-}
-
-/**
- * What the partly typed `word` could become, as the parser of `arg` says, for
- * completion to offer. A built-in parser gives the text that can come next,
- * and a value that isn't whole yet, like `1920x`, is `incomplete`. Another schema
- * gives the values its JSON Schema lists. It's a function of its own so that
- * a CLI that never completes leaves it out of a bundle.
- */
-export function parserCompletions(arg: Arg, word: string): Suggestion[] {
-  const parse = arg.parse;
-  if (parse === undefined) {
-    return [];
-  }
-  if (isParser(parse)) {
-    return completionsOf(parse, word).map((value) =>
-      accepts(parse, value) ? { name: value } : { name: value, incomplete: true },
-    );
-  }
-  return (standard(jsonSchemaOf(parse)).choices ?? []).map((name) => ({ name }));
 }
 
 /** A schema described by the JSON Schema it gives, if any. */

@@ -85,16 +85,16 @@ export const host = {
   },
 
   write,
-
-  /** Whether a path can be divided by `\` as well as `/`. */
-  windows: (): boolean => node?.platform === "win32",
-
-  /** The entries of the directory `path`, or null if it can't be read. */
-  entries(path: string): Entry[] | null {
-    try {
-      return fs()?.readdirSync(path, { withFileTypes: true }) ?? null;
-    } catch {
-      return null;
-    }
-  },
 };
+
+/** Whether a path can be divided by `\` as well as `/`. */
+export const windows = (): boolean => node?.platform === "win32";
+
+/** The entries of the directory `path`, or null if it cannot be read. */
+export function entries(path: string): Entry[] | null {
+  try {
+    return fs()?.readdirSync(path, { withFileTypes: true }) ?? null;
+  } catch {
+    return null;
+  }
+}

@@ -1,7 +1,8 @@
 // Comparable snapshots of what `parse` and `readNext` return or throw, so two
 // reads of the same command line can be checked for differences.
 
-import type { NextToken, ParseResult } from "../../src/parse.js";
+import type { ParseResult } from "../../src/parse.js";
+import type { NextToken } from "../../src/completion/resolve.js";
 import type { Action, Spec, Subcommand } from "../../src/types.js";
 
 /** Whether two commands are the same one, for specs that hold the same commands as different objects. */

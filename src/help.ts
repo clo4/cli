@@ -1,13 +1,5 @@
-import type {
-  Action,
-  ActionInit,
-  Arg,
-  CommandPath,
-  Option,
-  NonEmptyArray,
-  Subcommand,
-  Suggestion,
-} from "./types.js";
+import type { Action, ActionInit, Arg, CommandPath, Option, NonEmptyArray, Subcommand } from "./types.js";
+import type { Suggestion } from "./completion/types.js";
 import { closestChoice } from "./closest.js";
 import { CommandScope } from "./scope.js";
 import type { LiveOption, LiveSubcommand } from "./scope.js";

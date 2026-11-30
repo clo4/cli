@@ -4,12 +4,12 @@ import { expect, test } from "vitest";
 import * as CLI from "../src/index.js";
 import * as Testing from "../src/testing.js";
 import * as Analyze from "../src/analyze.js";
+import * as Completion from "../src/completion/index.js";
 
 test("public API stays minimal and namespace-friendly", () => {
   expect(Object.keys(CLI).sort()).toEqual([
     "choice",
     "command",
-    "complete",
     "completion",
     "default",
     "help",
@@ -46,11 +46,15 @@ test("the analyze entrypoint exports analyze", () => {
   expect(Object.keys(Analyze)).toEqual(["analyze"]);
 });
 
-test("package exports stay limited to runtime, testing and analyze entrypoints", async () => {
+test("the completion entrypoint exposes only the programmatic resolver", () => {
+  expect(Object.keys(Completion)).toEqual(["complete"]);
+});
+
+test("package exports stay limited to the four public entrypoints", async () => {
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as {
     exports: Record<string, unknown>;
   };
-  expect(Object.keys(pkg.exports).sort()).toEqual([".", "./analyze", "./testing"]);
+  expect(Object.keys(pkg.exports).sort()).toEqual([".", "./analyze", "./completion", "./testing"]);
 });
 
 /** The names of the types a source file exports. */
@@ -69,7 +73,6 @@ test("the entrypoints export these types", async () => {
     "ActionInit",
     "Arg",
     "CommandPath",
-    "CompleteOptions",
     "NonEmptyArray",
     "Option",
     "OptionArgs",
@@ -77,13 +80,16 @@ test("the entrypoints export these types", async () => {
     "Part",
     "RunOptions",
     "Seq",
-    "Shell",
     "SingleOrArray",
     "SingleOrArrayOrEmpty",
     "Spec",
     "StandardResult",
     "StandardSchemaV1",
     "Subcommand",
+  ]);
+  expect(await exportedTypes("completion/index.ts")).toEqual([
+    "CompleteOptions",
+    "Shell",
     "SuggestInit",
     "Suggester",
     "Suggestion",
@@ -91,17 +97,4 @@ test("the entrypoints export these types", async () => {
   ]);
   expect(await exportedTypes("testing.ts")).toEqual(["TestContextLike", "TestNamingStyle", "TestOptions"]);
   expect(await exportedTypes("analyze.ts")).toEqual(["Analysis", "ParseResult", "Problem", "Token"]);
-});
-
-test("the completion command is written with public functions alone", async () => {
-  // Like any spec, it uses what the package exports, so it can't do what a
-  // user's command couldn't.
-  const source = await readFile(new URL("../src/completion.ts", import.meta.url), "utf8");
-  const imported = [...source.matchAll(/^import \{([^}]*)\} from "[^"]+";$/gm)].flatMap(([, names]) =>
-    names.split(",").map((name) => name.trim()),
-  );
-  expect(imported.length).toBeGreaterThan(0);
-  for (const name of imported) {
-    expect(Object.keys(CLI)).toContain(name);
-  }
 });

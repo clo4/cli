@@ -38,6 +38,12 @@ export interface State {
 /** A piece of a parser: a string that must appear exactly as written, or another parser. */
 export type Part = string | Parser<unknown>;
 
+/** @internal Grammar metadata read by native completion generators. */
+export type CompletionShape =
+  | { kind: "choice" | "seq"; parts: readonly Part[] }
+  | { kind: "optional"; part: Part }
+  | { kind: "empty" };
+
 /** What a part gives: a string gives itself, and a parser gives its value. */
 export type ValueOf<P> = P extends string ? P : P extends Parser<infer T> ? T : never;
 
@@ -163,6 +169,9 @@ export abstract class Parser<T, L extends string | undefined = string | undefine
 
   /** The parser as help shows it without its label, like `<int>` or `(s|m|h|d)`. */
   abstract pattern(): string;
+
+  /** @internal Optional static completion grammar; custom parsers may omit it. */
+  completionShape?(): CompletionShape;
 
   /**
    * What the parser takes as JSON Schema, if JSON Schema has words for it.
@@ -426,6 +435,10 @@ class NumberParser extends Parser<number> {
     return options !== undefined && (value < options.min! || value > options.max!);
   }
 
+  completionShape(): CompletionShape {
+    return { kind: "empty" };
+  }
+
   pattern(): string {
     return this.options?.int ? "<int>" : "<number>";
   }
@@ -477,6 +490,10 @@ class ChoiceParser<T> extends Parser<T> {
     }
     state.out = chosen;
     return end;
+  }
+
+  completionShape(): CompletionShape {
+    return { kind: "choice", parts: this.values };
   }
 
   pattern(): string {

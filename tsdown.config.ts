@@ -1,9 +1,9 @@
 import { defineConfig } from "tsdown";
 import type { UserConfig } from "tsdown";
 
-// The package publicly exports three entries (see package.json "exports"):
-// "." (index), "./testing" and "./analyze". They are built as SEPARATE
-// single-entry bundles on purpose:
+// The package publicly exports four entries (see package.json "exports"):
+// "." (index), "./completion", "./testing" and "./analyze". Their JavaScript
+// is built as separate single-entry bundles on purpose:
 //
 //   * Listing the internal modules (parse, help, completion and the rest) as
 //     entries — or even just bundling index + testing together — makes rolldown
@@ -12,11 +12,9 @@ import type { UserConfig } from "tsdown";
 //   * One entry per build means each output is fully self-contained (no shared
 //     chunk to load), which roughly halves index's import→finish time.
 //
-// The completion command is part of index.js. Loading it with `import()` from
-// a chunk of its own saved a run that doesn't complete about 70 µs, but cost
-// every Tab about 330 µs to load the second file. A CLI bundled with that
-// chunk was slower on every run, because its bundler moved the library into a
-// shared chunk that both the entry and the completion chunk import.
+// Shell implementations and the callback body load only when invoked. Keep
+// their imports external in index and build each as a self-contained module,
+// so an ordinary run loads index.js without shared chunks.
 //
 // The package has no runtime dependencies, and the source has no static
 // imports of node builtins (the `process` and `node:fs` uses are guarded), so each
@@ -24,7 +22,7 @@ import type { UserConfig } from "tsdown";
 // from Node, so it targets "node".
 const shared = {
   format: ["esm"],
-  dts: true,
+  dts: false,
   sourcemap: true,
   platform: "node",
   target: "es2022",
@@ -44,7 +42,37 @@ export default defineConfig([
     entry: ["src/index.ts"],
     clean: true,
     minify: true,
+    deps: {
+      neverBundle: [
+        "./completion/bash.js",
+        "./completion/fish.js",
+        "./completion/zsh.js",
+        "./completion/powershell.js",
+        "./completion/nushell.js",
+        "./completion/runtime.js",
+      ],
+    },
   },
+  { ...shared, entry: { "completion/index": "src/completion/index.ts" }, clean: false },
+  { ...shared, entry: { "completion/bash": "src/completion/bash.ts" }, clean: false },
+  { ...shared, entry: { "completion/fish": "src/completion/fish.ts" }, clean: false },
+  { ...shared, entry: { "completion/zsh": "src/completion/zsh.ts" }, clean: false },
+  { ...shared, entry: { "completion/powershell": "src/completion/powershell.ts" }, clean: false },
+  { ...shared, entry: { "completion/nushell": "src/completion/nushell.ts" }, clean: false },
+  { ...shared, entry: { "completion/runtime": "src/completion/runtime.ts" }, clean: false },
   { ...shared, entry: ["src/testing.ts"], clean: false },
   { ...shared, entry: ["src/analyze.ts"], clean: false },
+  {
+    ...shared,
+    // Bundle declarations together so every public entrypoint refers to the
+    // same spec and suggestion types. Their shared chunks contain no JS.
+    entry: {
+      index: "src/index.ts",
+      "completion/index": "src/completion/index.ts",
+      testing: "src/testing.ts",
+      analyze: "src/analyze.ts",
+    },
+    dts: { emitDtsOnly: true },
+    clean: false,
+  },
 ]);

@@ -5,19 +5,20 @@
  * relationship rules, and the values of the argument the word is for, from its
  * `suggestions`, `suggest`, `template` or parser.
  *
- * The shells' completion scripts are adapters of {@link complete}.
+ * Native shells use this argument resolution for application callbacks.
  *
  * @module
  */
 
-import type { Arg, SingleOrArray, Spec, Suggestion, SuggestInit, Template } from "./types.js";
-import { parserCompletions } from "./description.js";
-import { shownDescription } from "./help.js";
-import { readNext } from "./parse.js";
-import type { NextToken } from "./parse.js";
-import { formStart } from "./forms.js";
-import { host } from "./host.js";
-import { asArray, singleOrArray } from "./util.js";
+import type { Arg, SingleOrArray, Spec } from "../types.js";
+import type { Suggestion, SuggestInit, Template } from "./types.js";
+import { parserCompletions } from "./parser.js";
+import { shownDescription } from "../help.js";
+import { readNext } from "./resolve.js";
+import type { NextToken } from "./resolve.js";
+import { formStart } from "../forms.js";
+import { entries, windows } from "../host.js";
+import { asArray, singleOrArray } from "../util.js";
 
 /** The first line of a description as help shows it. */
 function firstLine(description: string | undefined): string | undefined {
@@ -47,16 +48,16 @@ function offered(suggestion: Suggestion | string): Suggestion {
 /** The file system entries that `word` could become, for a path template. */
 function paths(word: string, template: Template): Suggestion[] {
   // Windows paths can use either separator. Elsewhere `\` is part of a name.
-  const isWindows = host.windows();
+  const isWindows = windows();
   const slash = Math.max(word.lastIndexOf("/"), isWindows ? word.lastIndexOf("\\") : -1);
   const dir = slash >= 0 ? word.slice(0, slash + 1) : "";
   const base = slash >= 0 ? word.slice(slash + 1) : word;
   // A folder ends with the separator the user typed last.
   const separator = slash >= 0 ? word[slash] : "/";
   const foldersOnly = template === "folders";
-  const entries = host.entries((isWindows ? dir.replaceAll("\\", "/") : dir) || ".");
+  const foundEntries = entries((isWindows ? dir.replaceAll("\\", "/") : dir) || ".");
   const found: Suggestion[] = [];
-  for (const entry of entries ?? []) {
+  for (const entry of foundEntries ?? []) {
     if (!entry.name.startsWith(base)) {
       continue;
     }
@@ -74,7 +75,7 @@ function paths(word: string, template: Template): Suggestion[] {
  * suggester gives, in order, then the paths its template matches. An argument
  * that says nothing about completion offers what its parser accepts.
  */
-async function argValues(arg: Arg, init: SuggestInit): Promise<Suggestion[]> {
+async function argValues(arg: Arg, init: SuggestInit, includePaths = true): Promise<Suggestion[]> {
   const found: Suggestion[] = [];
   for (const suggestion of arg.suggestions ?? []) {
     found.push(offered(suggestion));
@@ -90,7 +91,7 @@ async function argValues(arg: Arg, init: SuggestInit): Promise<Suggestion[]> {
       }
     }
   }
-  if (arg.template) {
+  if (includePaths && arg.template) {
     found.push(...paths(init.word, arg.template));
   }
   if (arg.suggestions === undefined && suggest === undefined && arg.template === undefined) {
@@ -130,14 +131,14 @@ function wanted(next: NextToken, word: string, optionsNeedDash: boolean) {
  * subcommands, options, and the values of the argument the word is for.
  * `before` is the words after the program's name. Each value is offered once.
  *
- * It's what the `completion` command's scripts ask a CLI on each Tab, and the
- * way to complete a CLI's command line anywhere else, like in a prompt.
+ * The `completion` command uses this for runtime callbacks. Import it from
+ * `@clo4/cli/completion` to complete a command line elsewhere, like in a prompt.
  *
  * The caller matches the suggestions against `word`, because each shell
- * matches its own way: fish fuzzily, zsh by the user's matcher-list, and
- * PowerShell and Nushell in any case. Only what's worked out from `word`
- * depends on it, like the files a template lists, or how a parser's pattern
- * goes on.
+ * matches its own way: fish fuzzily, zsh by the user's matcher-list,
+ * PowerShell usually ignoring case, and Nushell by its configured matcher.
+ * Only what's worked out from `word` depends on it, like the files a template
+ * lists, or how a parser's pattern goes on.
  */
 export async function complete(
   spec: Spec,
@@ -148,41 +149,10 @@ export async function complete(
   const next = await readNext(spec, before, word);
   const found: Suggestion[] = [];
 
-  if (next.attached) {
-    // The word is an option with a value attached, like `--mode=fa`.
-    const { prefix, arg, value } = next.attached;
-    for (const suggestion of await argValues(arg, { ...next.line, word: value })) {
-      const { name } = suggestion;
-      found.push({
-        ...suggestion,
-        name: typeof name === "string" ? prefix + name : singleOrArray(name.map((n) => prefix + n))!,
-      });
-    }
-  } else if (next.value?.required) {
-    // The open option needs the word as its value.
-    if (next.value.arg) {
-      found.push(...(await argValues(next.value.arg, { ...next.line, word })));
-    }
-  } else {
-    const want = wanted(next, word, options?.optionsNeedDash ?? false);
-    // While an option can take another value, a word that isn't an option or
-    // subcommand is its value instead of an argument.
-    const arg = next.value ? next.value.arg : next.arg;
-    if (want.values && arg) {
-      // The parser reads a subcommand's name as the subcommand, so it can't be a value.
-      const taken = new Set<string>();
-      for (const { names } of next.subcommands()) {
-        for (const name of names) {
-          taken.add(name);
-        }
-      }
-      for (const suggestion of await argValues(arg, { ...next.line, word })) {
-        const name = keepNames(suggestion.name, (n) => !taken.has(n));
-        if (name !== undefined) {
-          found.push({ ...suggestion, name });
-        }
-      }
-    }
+  const needsValue = next.attached !== null || next.value?.required === true;
+  const want = needsValue ? null : wanted(next, word, options?.optionsNeedDash ?? false);
+  found.push(...(await argumentCompletions(next, word, want?.values ?? true)));
+  if (want) {
     for (const { command, names } of next.subcommands()) {
       if (!command.hidden) {
         const name = singleOrArray(names.filter(want.subcommand));
@@ -196,6 +166,56 @@ export async function complete(
     }
   }
   return once(found);
+}
+
+/**
+ * Argument values for native shell scripts, which supply their own paths;
+ * suggestions and parser completions still run in the application with the
+ * same context as in-process completion. This is an internal shell protocol.
+ */
+export async function completeArgument(
+  spec: Spec,
+  before: readonly string[],
+  word: string,
+  optionsNeedDash = true,
+): Promise<Suggestion[]> {
+  const next = await readNext(spec, before, word);
+  return once(await argumentCompletions(next, word, wanted(next, word, optionsNeedDash).values, false));
+}
+
+/** Values of the selected argument, with names taken by subcommands removed. */
+async function argumentCompletions(
+  next: NextToken,
+  word: string,
+  values: boolean,
+  includePaths = true,
+): Promise<Suggestion[]> {
+  if (next.attached) {
+    const { prefix, arg, value } = next.attached;
+    return (await argValues(arg, { ...next.line, word: value }, includePaths)).map((suggestion) => ({
+      ...suggestion,
+      name:
+        typeof suggestion.name === "string"
+          ? prefix + suggestion.name
+          : singleOrArray(suggestion.name.map((name) => prefix + name))!,
+    }));
+  }
+  if (next.value?.required) {
+    return next.value.arg ? argValues(next.value.arg, { ...next.line, word }, includePaths) : [];
+  }
+  const arg = next.value ? next.value.arg : next.arg;
+  if (!values || !arg) {
+    return [];
+  }
+  const taken = new Set(next.subcommands().flatMap(({ names }) => names));
+  const found: Suggestion[] = [];
+  for (const suggestion of await argValues(arg, { ...next.line, word }, includePaths)) {
+    const name = keepNames(suggestion.name, (name) => !taken.has(name));
+    if (name !== undefined) {
+      found.push({ ...suggestion, name });
+    }
+  }
+  return found;
 }
 
 /** The options the word can be, required ones first. */

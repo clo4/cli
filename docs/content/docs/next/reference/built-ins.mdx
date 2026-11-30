@@ -44,10 +44,8 @@ const completion: Subcommand;
 
 A `completion` subcommand that prints the completion script for a shell: `demo completion zsh`. Without a shell, it lists the shells. Add it to the root's `subcommands`.
 
-Generate the script at shell startup, so it stays matched to the installed CLI: the script and the protocol it uses can change between releases. [Install shell completion](../guides/install-completion.mdx) has the line for each shell.
+Initialize completion dynamically at shell startup, so it stays matched to the installed CLI: the script and the protocol it uses can change between releases. [Install shell completion](../guides/install-completion.mdx) has the line for each shell.
 
-Each Tab starts the CLI with `SHELL_COMPLETION_GENERATOR` set to the shell's name, and runs argument [suggesters](./completion.mdx#suggester) without running the selected command's action.
+The command and its shell subcommand descriptors are available synchronously. Each shell implementation loads only when selected; the hidden callback loads its definition and resolver when selected. The programmatic resolver and completion-specific types live in [`@clo4/cli/completion`](./completion.mdx), keeping them out of the main entrypoint.
 
-## `Shell` [#shell]
-
-`"bash" | "zsh" | "fish" | "powershell" | "nushell"`: the shells `completion` prints scripts for.
+All supported shells use native completion rules for static spec structure, filesystem templates and finite parser grammars. Suggesters, complex parser completions and unloaded commands call back into the CLI. Callbacks set `SHELL_COMPLETION_GENERATOR` to the shell's name and run argument [suggesters](./completion.mdx#suggester) without running the selected command's action.

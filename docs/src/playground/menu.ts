@@ -4,8 +4,8 @@
  * and accepting one opens the menu for the next word.
  */
 
-import * as CLI from "@clo4/cli";
 import type { Arg, Spec } from "@clo4/cli";
+import { complete, type Suggestion } from "@clo4/cli/completion";
 import { analyze, type Token } from "@clo4/cli/analyze";
 import { asArray } from "./util";
 import { wordAt, words, type Word } from "./words";
@@ -44,13 +44,13 @@ export interface Edit {
 /** What the word at `caret` can become, as `spec` completes it. The first word is the program. */
 export async function suggest(spec: Spec, line: string, caret: number): Promise<Menu> {
   const { before, word } = wordAt(line, caret);
-  let found: CLI.Suggestion[] = [];
+  let found: Suggestion[] = [];
   let free: Arg | undefined;
   if (before.length === 0) {
     found = [{ name: spec.name }];
   } else if (before[0].text === spec.name) {
     const argv = before.slice(1).map((w) => w.text);
-    found = await CLI.complete(spec, argv, word.text);
+    found = await complete(spec, argv, word.text);
     free = freeArgument((await analyze(spec, [...argv, word.text])).tokens.at(-1));
   }
   const items: Item[] = [];

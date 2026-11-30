@@ -6,6 +6,7 @@
     "paths": {
       "@/*": ["./src/*"],
       "@clo4/cli": ["../src/index.ts"],
+      "@clo4/cli/completion": ["../src/completion/index.ts"],
       "@clo4/cli/analyze": ["../src/analyze.ts"]
     },
     "jsx": "preserve",

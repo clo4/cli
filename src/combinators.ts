@@ -18,7 +18,7 @@
  */
 
 import { bare, fail, literal, number, Parser, patternOf, tooBig } from "./schemas.js";
-import type { Part, State, ValueOf } from "./schemas.js";
+import type { CompletionShape, Part, State, ValueOf } from "./schemas.js";
 
 /** Read one part. A string part gives itself as the value. */
 function read(part: Part, input: string, start: number, state: State): number {
@@ -119,6 +119,10 @@ export class Seq<const P extends readonly Part[]> extends Parser<Values<P>> {
     return start;
   }
 
+  completionShape(): CompletionShape {
+    return { kind: "seq", parts: this.parts };
+  }
+
   pattern(): string {
     return this.parts.map(show).join("");
   }
@@ -178,6 +182,10 @@ class OptionalParser<T> extends Parser<T | undefined> {
     }
     state.out = undefined;
     return start;
+  }
+
+  completionShape(): CompletionShape {
+    return { kind: "optional", part: this.part };
   }
 
   pattern(): string {
@@ -278,6 +286,10 @@ class TextParser extends Parser<string> {
     return end;
   }
 
+  completionShape(): CompletionShape {
+    return { kind: "empty" };
+  }
+
   pattern(): string {
     return "<text>";
   }
@@ -300,6 +312,10 @@ class UintParser extends Parser<number> {
     }
     state.out = value;
     return at;
+  }
+
+  completionShape(): CompletionShape {
+    return { kind: "empty" };
   }
 
   pattern(): string {
