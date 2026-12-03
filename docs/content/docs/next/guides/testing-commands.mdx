@@ -26,7 +26,12 @@ test("build receives the selected inputs", async () => {
       {
         name: "build",
         args: { name: "source" },
-        options: [{ name: ["-o", "--output"], args: { name: "directory" } }],
+        options: [
+          {
+            name: ["-o", "--output"],
+            args: { name: "directory" },
+          },
+        ],
         action({ args: [source], options }) {
           build({
             source,

@@ -21,7 +21,8 @@ import { readFile } from "node:fs/promises";
 import type { SuggestInit } from "@clo4/cli/completion";
 
 export async function targets({ word }: SuggestInit) {
-  const names: string[] = JSON.parse(await readFile(new URL("./targets.json", import.meta.url), "utf8"));
+  const content = await readFile(new URL("./targets.json", import.meta.url), "utf8");
+  const names: string[] = JSON.parse(content);
   return names.filter((name) => name.startsWith(word));
 }
 ```
@@ -44,7 +45,10 @@ const spec = CLI.spec({
     {
       name: "--target",
       description: "Deployment target",
-      args: { name: "target", suggest: targets },
+      args: {
+        name: "target",
+        suggest: targets,
+      },
     },
   ],
   subcommands: [CLI.completion],
@@ -69,7 +73,9 @@ A suggester can depend on what was typed before the value. This one suggests the
 ```ts
 args: {
   name: "branch",
-  suggest: ({ word, options }) => branchesOf(options.get("--remote") ?? "origin").filter((name) => name.startsWith(word)),
+  suggest: ({ word, options }) =>
+    branchesOf(options.get("--remote") ?? "origin")
+      .filter((name) => name.startsWith(word)),
 },
 ```
 
