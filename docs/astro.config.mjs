@@ -1,6 +1,7 @@
 import { defineConfig, fontProviders } from "astro/config";
 import fumadocs from "@fumadocs/astro";
-import solid from "@solidjs/vite-plugin";
+import react from "@astrojs/react";
+import solid from "@astrojs/solid-js";
 import { createCssVariablesTheme } from "shiki";
 import { fileURLToPath } from "node:url";
 
@@ -14,9 +15,6 @@ export default defineConfig({
   prefetch: { prefetchAll: true },
   server: { allowedHosts: [".ts.net"] },
   vite: {
-    // The playground's view is Solid, mounted in the browser. Once
-    // @astrojs/solid-js supports Solid 2, it can be an island.
-    plugins: [solid({ include: ["src/playground/**/*.tsx"] })],
     resolve: {
       alias: [
         {
@@ -61,6 +59,10 @@ export default defineConfig({
     },
   ],
   integrations: [
+    // The playground is Solid. Fumadocs renders MDX with React, and adds
+    // React itself unless it's here, which it must be to leave the playground alone.
+    solid({ include: ["src/playground/**/*.tsx"] }),
+    react({ exclude: ["src/playground/**/*.tsx"] }),
     fumadocs({
       includeProcessedMarkdown: true,
       rehypeCodeOptions: { themes: { light: theme, dark: theme }, defaultColor: "light" },

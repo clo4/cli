@@ -1,7 +1,7 @@
 ---
 import { codeToTokens, createCssVariablesTheme } from "shiki";
 import { t } from "@/i18n";
-import type { PlaygroundProps, Source } from "@/playground/components/Playground";
+import { Playground, type PlaygroundProps, type Source } from "@/playground/components/Playground";
 import { specRanges } from "@/playground/ranges";
 import { scenarios } from "@/playground/scenarios";
 
@@ -47,29 +47,4 @@ const props: PlaygroundProps = {
 };
 ---
 
-<div class="playground" data-playground={JSON.stringify(props)}></div>
-
-<script>
-  import { mount } from "@/playground/mount";
-  mount();
-</script>
-
-<style>
-  /* Holds the playground's place until it's drawn in the browser. */
-  .playground:empty {
-    width: min(1280px, 100% - 2 * var(--page-gutter));
-    min-height: 720px;
-    margin: 0 auto;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--sunken);
-  }
-  @media (width < 860px) {
-    .playground:empty {
-      width: 100%;
-      min-height: 960px;
-      border-inline: 0;
-      border-radius: 0;
-    }
-  }
-</style>
+<Playground client:load {...props} />

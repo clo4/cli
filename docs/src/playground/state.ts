@@ -3,6 +3,7 @@
  * follows from them. The views read it, and call its actions.
  */
 
+import { isServer } from "@solidjs/web";
 import { createDeferred, createMemo, createSignal, onCleanup } from "solid-js";
 import { analyse, type Analysis, type Kind, type Token } from "./analyse";
 import { actionInput } from "./inputs";
@@ -23,8 +24,11 @@ export interface Highlight {
   kind?: Kind;
 }
 
-/** A media query's match, as a signal. */
+/** A media query's match, as a signal. On the server, nothing matches. */
 function matches(query: string) {
+  if (isServer) {
+    return () => false;
+  }
   const list = matchMedia(query);
   const [matched, setMatched] = createSignal(list.matches);
   const change = () => setMatched(list.matches);
@@ -63,9 +67,11 @@ export function createPlayground(ranges: Record<string, Ranges>, notFound: strin
 
   // The analysis lags the line by as long as reading it takes. Until it
   // lands, the words that haven't changed keep what it said about them.
+  // It holds the spec's functions, which can't be sent with the page, so
+  // the server renders the loading value and the browser reads the line.
   const analysis = createDeferred<Analysis>(
     () => analyse(scenario().spec, line(), (name) => notFound.replace("{name}", name)),
-    { loadingValue: { tokens: [], problems: [], result: null, printed: [] } },
+    { loadingValue: { tokens: [], problems: [], result: null, printed: [] }, ssrSource: "client" },
   );
   const tokens = createMemo(() => {
     const known = analysis().tokens;
@@ -77,7 +83,7 @@ export function createPlayground(ranges: Record<string, Ranges>, notFound: strin
 
   const suggestions = createDeferred<menus.Menu | null>(
     () => (focused() ? menus.suggest(scenario().spec, line(), caret()) : null),
-    { loadingValue: null },
+    { loadingValue: null, ssrSource: "client" },
   );
   /** The selected item, until the suggestions change. */
   const [selected, setSelected] = createSignal(() => {

@@ -12,9 +12,10 @@
   },
   "dependencies": {
     "@astrojs/react": "^7.1.7",
+    "@astrojs/solid-js": "^8.0.0",
     "@fumadocs/astro": "0.3.0",
     "@solidjs/web": "^2.0.3",
-    "astro": "^7.4.13",
+    "astro": "^7.4.14",
     "fumadocs-core": "16.19.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -22,7 +23,6 @@
     "solid-js": "^2.0.3"
   },
   "devDependencies": {
-    "@solidjs/vite-plugin": "^3.0.1",
     "@takumi-rs/core": "2.22.1",
     "@takumi-rs/helpers": "2.22.1",
     "@types/mdx": "^2.0.14",
