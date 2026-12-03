@@ -96,6 +96,26 @@ async function parity(shell: Shell, spec: Spec, inputs: readonly Input[]) {
 
 for (const shell of shells) {
   const native = test.skipIf(!available[shell]);
+  native.each([false, true])(
+    `${shell} short option values consume the rest of a cluster (optional: %s)`,
+    async (isOptional) => {
+      const spec: Spec = {
+        name: "short-values",
+        options: [
+          { name: "-a", args: { isOptional: isOptional || undefined, suggestions: ["before", "beyond"] } },
+          { name: "-b" },
+        ],
+      };
+      await parity(shell, spec, [
+        [["-ab"], "-"],
+        [["-a=b"], "-"],
+        [["-ba"], "-"],
+        [["-a"], "b"],
+        [[], "-ab"],
+        [[], "-a=b"],
+      ]);
+    },
+  );
   native(`${shell} native scanner preserves command scopes, argument slots and directives`, async () => {
     const spec: Spec = {
       name: "native-data",

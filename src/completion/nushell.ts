@@ -97,7 +97,7 @@ def @P@_classify [d: record, state: record, word: string] {
       let chars = ($word | split chars)
       let two = ($chars | take 2 | str join)
       let id = (@P@_resolve $d $s $two)
-      if $dash > 0 and (@P@_num $d o $dash max) != 0 and $id == 0 { $s.uses = [$dash]; $s.attach = 1 } else {
+      if $dash > 0 and (@P@_num $d o $dash hasArgs) != 0 and $id == 0 { $s.uses = [$dash]; $s.attach = 1 } else {
         for char in (1..<($chars | length)) {
           let name = ($first + ($chars | get $char))
           let id = (@P@_resolve $d $s $name)
@@ -108,7 +108,7 @@ def @P@_classify [d: record, state: record, word: string] {
               if ($rest | str starts-with $sep) { $s.separator = $sep; break }
             }
             let next = (@P@_resolve $d $s ($first + ($chars | get ($char + 1))))
-            if (@P@_num $d o $id max) != 0 or (($s.separator | is-not-empty) and $next == 0) {
+            if (@P@_num $d o $id hasArgs) != 0 or (($s.separator | is-not-empty) and $next == 0) {
               $s.attach = (($chars | take ($char + 1) | str join | str length --utf-8-bytes) + ($s.separator | str length --utf-8-bytes)); break
             }
           }

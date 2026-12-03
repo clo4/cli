@@ -131,6 +131,8 @@ export function compileCompletionSpec(spec: Spec, visitor: Visitor): void {
     set("o", id, "names", asArray(option.name));
     set("o", id, "persistent", [option.isPersistent ? 1 : 0]);
     set("o", id, "args", asArray(option.args).map(argId));
+    // Optional arguments still consume an attached value in a short-option cluster.
+    set("o", id, "hasArgs", [option.args === undefined ? 0 : 1]);
     set("o", id, "min", [minArgs(option.args)]);
     // How many values it takes as words of their own. An optional argument's
     // value is attached, so past the required ones, only a variadic argument

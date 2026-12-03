@@ -170,7 +170,7 @@ function @P@_classify {
       @P@_resolve "$two"; id=$REPLY
       size=0
       if (( dash )); then
-        @P@_get o $dash max; size=$reply[1]
+        @P@_get o $dash hasArgs; size=$reply[1]
       fi
       if (( dash && size != 0 && id == 0 )); then
         _cli_uses=( $dash )
@@ -192,7 +192,7 @@ function @P@_classify {
             next="$first$word[char+1]"
             @P@_resolve "$next"
             next=$REPLY
-            @P@_get o $id max
+            @P@_get o $id hasArgs
             if (( reply[1] != 0 )) || { [[ -n $_cli_separator ]] && (( next == 0 )); }; then
               _cli_attach=$(( char + 1 + @{#_cli_separator} ))
               break

@@ -199,7 +199,7 @@ function @P@_classify
     set -l two (string sub -l 2 -- "$word")
     if test $@P@_flagsArePosixNoncompliant = 0; and test $length -gt 1; and contains -- "$first" - +; and test "$two" != --
       set -l dash (@P@_resolve "$first")
-      if test $dash != 0; and test (@P@_get o $dash max) != 0; and test (@P@_resolve "$two") = 0
+      if test $dash != 0; and test (@P@_get o $dash hasArgs) != 0; and test (@P@_resolve "$two") = 0
         set -g @P@_uses $dash
         set -g @P@_attach 2
       else
@@ -218,7 +218,7 @@ function @P@_classify
               end
             end
             set -l next "$first"(string sub -s (math $char + 1) -l 1 -- "$word")
-            if test (@P@_get o $id max) != 0; or begin; test -n "$separator"; and test (@P@_resolve "$next") = 0; end
+            if test (@P@_get o $id hasArgs) != 0; or begin; test -n "$separator"; and test (@P@_resolve "$next") = 0; end
               set -g @P@_attach (math $char + 1 + (string length -- "$separator"))
               set -g @P@_separator "$separator"
               break

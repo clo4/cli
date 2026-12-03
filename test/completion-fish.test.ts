@@ -88,6 +88,27 @@ async function parity(spec: Spec, cases: readonly [readonly string[], string][])
   }
 }
 
+fish.each([false, true])(
+  "short option values consume the rest of a cluster (optional: %s)",
+  async (isOptional) => {
+    const spec: Spec = {
+      name: "short-values",
+      options: [
+        { name: "-a", args: { isOptional: isOptional || undefined, suggestions: ["before", "beyond"] } },
+        { name: "-b" },
+      ],
+    };
+    await parity(spec, [
+      [["-ab"], "-"],
+      [["-a=b"], "-"],
+      [["-ba"], "-"],
+      [["-a"], "b"],
+      [[], "-ab"],
+      [[], "-a=b"],
+    ]);
+  },
+);
+
 fish("command descriptions do not participate in name matching", async () => {
   const spec: Spec = {
     name: "description-matching",

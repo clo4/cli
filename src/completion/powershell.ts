@@ -98,7 +98,7 @@ function @P@_candidates {
       $first=if ($token.Length) { $token.Substring(0,1) } else { '' }
       if (-not $s.nonposix -and $token.Length -gt 1 -and ($first -ceq '-' -or $first -ceq '+') -and -not $token.StartsWith('--')) {
         $dash=__resolve $first; $id=__resolve $token.Substring(0,2)
-        if ($dash -and (__num o $dash max) -ne 0 -and -not $id) { $s.uses=@($dash); $s.attach=1 }
+        if ($dash -and (__num o $dash hasArgs) -ne 0 -and -not $id) { $s.uses=@($dash); $s.attach=1 }
         else {
           for ($char=1; $char -lt $token.Length; $char++) {
             $id=__resolve ($first+$token.Substring($char,1)); $s.uses+=@($id)
@@ -106,7 +106,7 @@ function @P@_candidates {
               $rest=$token.Substring($char+1)
               foreach ($sep in $s.separators) { if ($rest.StartsWith($sep,[StringComparison]::Ordinal)) { $s.separator=$sep; break } }
               $next=__resolve ($first+$token.Substring($char+1,1))
-              if ((__num o $id max) -ne 0 -or ($s.separator.Length -and -not $next)) { $s.attach=$char+1+$s.separator.Length; break }
+              if ((__num o $id hasArgs) -ne 0 -or ($s.separator.Length -and -not $next)) { $s.attach=$char+1+$s.separator.Length; break }
             }
           }
         }

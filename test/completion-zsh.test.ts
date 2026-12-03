@@ -64,6 +64,27 @@ async function parity(spec: Spec, inputs: readonly Input[]) {
   }
 }
 
+zsh.each([false, true])(
+  "short option values consume the rest of a cluster (optional: %s)",
+  async (isOptional) => {
+    const spec: Spec = {
+      name: "short-values",
+      options: [
+        { name: "-a", args: { isOptional: isOptional || undefined, suggestions: ["before", "beyond"] } },
+        { name: "-b" },
+      ],
+    };
+    await parity(spec, [
+      [["-ab"], "-"],
+      [["-a=b"], "-"],
+      [["-ba"], "-"],
+      [["-a"], "b"],
+      [[], "-ab"],
+      [[], "-a=b"],
+    ]);
+  },
+);
+
 /** Drive an actual completion widget in an interactive Zsh through a PTY. */
 function drive(
   script: string,
