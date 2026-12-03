@@ -30,7 +30,7 @@ The table shows elapsed time relative to `@clo4/cli` in each run. `2.5x` means a
 | Yargs                                   | 18.0x | 20.7x        |
 | Effect                                  | 18.2x | 18.2x        |
 
-Each column is a separate run. The benchmark measures seven tasks, including help, nested commands and argument errors. Timing starts before loading the bundled CLI and ends when the process exits. It excludes Node's own startup time.
+Each column is a separate run. The benchmark measures seven tasks, including help, nested commands and argument errors. Each CLI is bundled with its library and minified. `@clo4/cli` is bundled with code splitting, so its [completion code](#bundling) stays out of runs that do not use it. The other libraries are bundled into one file, which is as fast or faster for each of them. Timing starts before loading the bundled CLI and ends when the process exits. It excludes Node's own startup time.
 
 Each library's score is the geometric mean of its task medians, minus the cost of loading an empty bundle. Ratios compare those scores, not total wall-clock time from a shell invocation.
 
@@ -53,7 +53,7 @@ These thresholds depend on the spec, application imports and machine. Use the be
 
 ### Large CLI comparisons
 
-The large-CLI benchmark measures command execution, root help, group help and unknown commands. It compares one-file builds and builds with a file per command group. A hand-written CLI using `parseArgs` provides a baseline.
+The large-CLI benchmark measures command execution, root help, group help and unknown commands. It compares CLIs written in one file with CLIs that have a file per command group. A hand-written CLI using `parseArgs` provides a baseline.
 
 The one-file comparison includes `@clo4/cli`, Commander, Yargs, citty, sade, Cliffy, Stricli and gunshi. sade has no command groups, so it has no group-help measurement. `@clo4/cli` uses synchronous loaders, with a second measurement for a fully constructed spec.
 
@@ -62,6 +62,14 @@ The file-per-group comparison includes `@clo4/cli`, citty, Cliffy, Stricli and g
 oclif is absent from the large-CLI comparison because its per-command manifest does not fit the single-bundle setup. Cac, Clipanion, Effect, Optique, clerc, cmd-ts and brocli do not yet have large-CLI fixtures.
 
 Help measurements pipe output to another program. Terminal output adds Node's stdout initialization cost, which this library avoids for its own help output.
+
+## Bundling
+
+`CLI.completion` loads each shell's script generator, and the code that answers completion requests, with `import()`. The published package keeps this code in separate files, so a CLI that runs from `node_modules` reads none of it for an ordinary command.
+
+A bundler keeps the code separate only with code splitting on, which emits each `import()` as its own chunk. A bundle in one file contains all of it, about 140 kB minified, and Node reads it on every run. In the benchmark on an AMD Ryzen 9 9950X3D, a one-file bundle added about 1.2 ms to each run.
+
+A one-file bundle also puts every command behind `loadSpec` in the entry file. Construction is still deferred, but Node reads the code on every run.
 
 ## Node's compile cache
 

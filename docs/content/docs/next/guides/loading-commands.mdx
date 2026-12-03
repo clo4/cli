@@ -89,7 +89,7 @@ The action's `help()` returns a string synchronously. Its own path is already lo
 
 ## Bundle the CLI
 
-Use a literal path in `import()` so the bundler can discover the module and emit a separate chunk.
+Use a literal path in `import()` so the bundler can discover the module and emit a separate chunk. Keep code splitting on: a bundle in one file puts every loaded command in the entry file, along with the library's [completion code](../introduction/performance.mdx#bundling).
 
 In the entry file, call `CLI.run(spec)` without top-level `await`. Waiting at the top level creates an import cycle when a loaded command needs the library from the entry. Bundlers then move the library into a shared file, which adds another file load to every invocation.
 

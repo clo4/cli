@@ -27,7 +27,7 @@ title: "Unreleased"
 ## Changed
 
 - LLM documentation endpoints include one version at a time. The root endpoints describe the latest release; each version has its own index and full-document endpoints.
-- Shell generators load only when their scripts are requested. Dynamic suggesters, more complex parsers and commands behind `loadSpec` call the executable for completion without running command actions.
+- Shell generators load only when their scripts are requested. A bundled CLI keeps them out of other runs only with code splitting on. Dynamic suggesters, more complex parsers and commands behind `loadSpec` call the executable for completion without running command actions.
 - Recoverable parsing errors are reported together, one per line, followed by usage once. An unknown option stops parsing and is reported with earlier syntax errors.
 - Nushell adds a space after complete suggestions and omits it for incomplete suggestions.
 - `testSpec` checks option and subcommand prefixes, rejects reused global option names, and enforces the restrictions on optional option arguments.

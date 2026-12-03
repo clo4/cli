@@ -50,6 +50,10 @@ node src/main.ts completion zsh
 
 The last command prints a shell completion script. [Install shell completion](./install-completion.mdx) explains how to load it at shell startup.
 
+## Bundle the CLI
+
+If you bundle the CLI, keep code splitting on. `CLI.completion` loads each shell's script generator with `import()` only when a run needs it, and a bundle in one file makes every run read that code. [Performance](../introduction/performance.mdx#bundling) has the measurements.
+
 ## Validate the spec
 
 Add a spec test using `testSpec` from `@clo4/cli/testing`:
