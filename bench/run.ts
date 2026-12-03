@@ -136,6 +136,15 @@ const adapters: readonly Adapter[] = [
   ["node:util parseArgs", new URL("../node-parseargs.mjs", import.meta.url)],
 ];
 
+/**
+ * The libraries bundled with code splitting, the form each is fastest in.
+ * @clo4/cli loads each shell's completion code with `import()`, and in one
+ * file every run would read all of it. Only Clipanion and oclif also split,
+ * and neither is faster for it: oclif loads its chunks on every run, and both
+ * load rolldown's runtime from a file of its own.
+ */
+const splitBundles: ReadonlySet<string> = new Set([ours]);
+
 /** The 7-command CLI's groups, in the order the comparison reports them. */
 const groups: readonly { group: Group; title: string }[] = [
   { group: "command", title: "Running a command" },
@@ -359,6 +368,10 @@ async function runBenchmark({ samples, warmup, concurrency, jsonOut }: BenchOpti
       console.log(
         "Each adapter is bundled with its library and minified before timing, and bundling isn't timed.",
       );
+      console.log(
+        "@clo4/cli's bundles are split, so a run reads the completion code it loads with import() only",
+      );
+      console.log("when it uses it. The other libraries are bundled in one file, which is as fast for them.");
       console.log("Every round runs each library and scenario once, in a new random order.");
       console.log(
         "`self` runs from just before the bundle is imported to the process's exit event. It includes",
@@ -474,6 +487,9 @@ async function prepareJobs(
   bundleDir: string,
 ): Promise<{ jobs: Job[]; libraries: string[]; largeScenarios: Scenario[] }> {
   const bundled = (name: string) => join(bundleDir, `${slug(name)}.mjs`);
+  // A split bundle gets a directory for its chunks.
+  const adapterBundle = (library: string) =>
+    splitBundles.has(library) ? join(bundleDir, slug(library), "entry.mjs") : bundled(library);
 
   const large = largeForms.flatMap(({ form, suffix: formSuffix, generators }) =>
     adapters
@@ -482,6 +498,8 @@ async function prepareJobs(
         largeShapes.map(({ commands, shape }) => {
           const name = slug(`${form} ${library} ${commands}`);
           const { entry, files } = generators.get(library)!(shape);
+          // A CLI with a file per group is split, so it gets a directory for its chunks.
+          const split = files.size > 0 || splitBundles.has(library);
           return {
             library,
             scenarios: largeWorkloads
@@ -492,8 +510,8 @@ async function prepareJobs(
                 ...scenario(shape),
               })),
             input: join(benchDir, `${name}.mjs`),
-            // A CLI with a file per group gets a directory for its chunks.
-            output: files.size > 0 ? join(bundleDir, name, "entry.mjs") : bundled(name),
+            output: split ? join(bundleDir, name, "entry.mjs") : bundled(name),
+            split,
             entry,
             files,
           };
@@ -503,14 +521,18 @@ async function prepareJobs(
 
   await Promise.all([
     bundle(fileURLToPath(baselineAdapter), bundled("baseline")),
-    ...adapters.map(([library, url]) => bundle(fileURLToPath(url), bundled(library))),
-    ...large.map(({ input, output, entry, files }) => bundle(input, output, entry, files)),
+    ...adapters.map(([library, url]) =>
+      bundle(fileURLToPath(url), adapterBundle(library), { split: splitBundles.has(library) }),
+    ),
+    ...large.map(({ input, output, split, entry, files }) =>
+      bundle(input, output, { split, source: entry, files }),
+    ),
   ]);
 
   const jobs: Job[] = [{ library: "baseline", scenario: baselineScenario, bundle: bundled("baseline") }];
   for (const [library] of adapters) {
     for (const scenario of scenarios) {
-      jobs.push({ library, scenario, bundle: bundled(library) });
+      jobs.push({ library, scenario, bundle: adapterBundle(library) });
     }
   }
   for (const { library, scenarios: cliScenarios, output } of large) {
@@ -518,7 +540,7 @@ async function prepareJobs(
       jobs.push({ library, scenario, bundle: output });
     }
   }
-  jobs.push({ library: ours, scenario: completionScenario, bundle: bundled(ours) });
+  jobs.push({ library: ours, scenario: completionScenario, bundle: adapterBundle(ours) });
 
   return {
     jobs,
@@ -531,18 +553,22 @@ async function prepareJobs(
 
 /**
  * Bundle `input` to `output`, minified, as a CLI shipped to users would be.
- * With `source`, `input` is a path that needn't exist and `source` is its
- * contents, so a generated adapter's imports resolve from the bench directory.
- * When `files` isn't empty, the adapter imports each of those paths with
- * `import()`, and `output` gets a chunk beside it for each one. Each file
- * resolves to a path in the bench directory, so its own imports resolve from
- * there too.
+ * With `split`, code the bundle loads with `import()` goes in chunks beside
+ * `output` instead of in it. With `source`, `input` is a path that needn't
+ * exist and `source` is its contents, so a generated adapter's imports resolve
+ * from the bench directory. When `files` isn't empty, the adapter imports each
+ * of those paths with `import()`, and with `split` each gets a chunk. Each
+ * file resolves to a path in the bench directory, so its own imports resolve
+ * from there too.
  */
 async function bundle(
   input: string,
   output: string,
-  source?: string,
-  files?: ReadonlyMap<string, string>,
+  {
+    split = false,
+    source,
+    files,
+  }: { split?: boolean; source?: string; files?: ReadonlyMap<string, string> } = {},
 ): Promise<void> {
   const generated = new Map<string, string>();
   if (source !== undefined) {
@@ -574,7 +600,7 @@ async function bundle(
     output: {
       // Chunks are named .mjs too, so Node doesn't parse each one twice to
       // find out whether it's a module.
-      ...(files !== undefined && files.size > 0
+      ...(split
         ? { dir: dirname(output), entryFileNames: basename(output), chunkFileNames: "[name]-[hash].mjs" }
         : { file: output, codeSplitting: false }),
       format: "esm",
