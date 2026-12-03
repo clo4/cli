@@ -163,6 +163,18 @@ export interface Subcommand {
   /** Description shown in help. */
   description?: string;
 
+  /**
+   * The version of this command, shown at the end of its help and printed by
+   * `CLI.version` when that option is in its `options`. Usually only the root
+   * has one. It can be any text, on one line or several: an indented block
+   * after a leading newline is dedented, as in a description.
+   *
+   * Keep it the same for the whole of a release. A saved completion script
+   * compares the root's version with the installed CLI's to tell that it's
+   * out of date.
+   */
+  version?: string;
+
   /** Positional arguments, in order. Use an object for one or an array for two or more. */
   args?: SingleOrArray<Arg>;
 

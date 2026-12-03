@@ -273,6 +273,43 @@ test("help: an option lists only the names that still refer to it", () => {
   expectNotIncludes(msg, "-a, --all");
 });
 
+test("help: a version is the last section", () => {
+  const spec: Spec = {
+    name: "TEST_NAME",
+    description: "019283",
+    version: "1.4.2",
+    options: [{ name: "--verbose", description: "112233" }],
+  };
+  expect(getHelp([spec])).toBe(
+    "019283\n\nUsage:\n  TEST_NAME [flags]\n\nFlags:\n  --verbose  112233\n\nVersion:\n  1.4.2\n",
+  );
+});
+
+test("help: a version on several lines is dedented and indented under its title", () => {
+  const spec: Spec = {
+    name: "TEST_NAME",
+    version: `
+      demo 1.4.2
+
+      node v26.13.1
+    `,
+  };
+  expect(getHelp([spec])).toBe("Usage:\n  TEST_NAME\n\nVersion:\n  demo 1.4.2\n\n  node v26.13.1\n");
+});
+
+test("help: a command shows only its own version", () => {
+  const sub: Subcommand = { name: "sub" };
+  const versioned: Subcommand = { name: "versioned", version: "2.0.0" };
+  const spec: Spec = { name: "TEST_NAME", version: "1.4.2", subcommands: [sub, versioned] };
+  expectNotIncludes(getHelp([spec, sub]), "Version:");
+  expectIncludes(getHelp([spec, versioned]), "Version:\n  2.0.0\n");
+});
+
+test("help: the version goes with the description", () => {
+  const spec: Spec = { name: "TEST_NAME", description: "019283", version: "1.4.2" };
+  expectNotIncludes(getHelp([spec], { description: false }), "Version:");
+});
+
 test("helpNames: reads the names after help in place of help", async () => {
   const add: Subcommand = { name: "add" };
   const remote: Subcommand = { name: "remote", subcommands: [add] };

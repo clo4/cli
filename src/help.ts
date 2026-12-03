@@ -312,7 +312,28 @@ function helpText(
   if (globalFlagsSection !== "") {
     parts.push(globalFlagsSection);
   }
+  if (showDescription && command.version !== undefined) {
+    parts.push(versionSection(command.version));
+  }
   return `${parts.join("\n\n")}\n`;
+}
+
+/** The Version section: each line of the shown version, indented. An empty line stays empty. */
+function versionSection(version: string): string {
+  const lines = shownVersion(version).split("\n");
+  let text = "Version:";
+  for (let i = 0; i < lines.length; i++) {
+    text += lines[i] === "" ? "\n" : `\n${indent}${lines[i]}`;
+  }
+  return text;
+}
+
+/**
+ * A version as help, `CLI.version` and completion show it: dedented the way a
+ * description is. See {@link shownDescription}.
+ */
+export function shownVersion(version: string): string {
+  return shownDescription(version)!;
 }
 
 /**
