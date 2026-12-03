@@ -21,7 +21,9 @@ const bash = test.skipIf(!hasBash || process.platform === "win32");
 const interactive = test.skipIf(!hasBash || !hasZsh || process.platform === "win32");
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const dir = mkdtempSync(join(tmpdir(), "cli-native-bash-"));
-const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, INPUTRC: "/dev/null" };
+// Without the protocol the tests set, so the scripts have to set it themselves.
+const { SHELL_COMPLETION_PROTOCOL: _, ...inherited } = process.env;
+const env = { ...inherited, PATH: `${dir}:${process.env.PATH}`, INPUTRC: "/dev/null" };
 let serial = 0;
 
 beforeAll(async () => {
@@ -441,6 +443,55 @@ run({name:${JSON.stringify(name)},options:[{name:'--tag',isPersistent:true,args:
       },
     ]);
   }
+});
+
+bash("a script that's out of date shows the CLI's message where Readline lists completions", () => {
+  const name = "native-outdated";
+  const app = join(dir, "outdated-app.mjs");
+  const index = pathToFileURL(join(dir, "dist", "index.js")).href;
+  writeFileSync(
+    app,
+    `import {run,completion} from ${JSON.stringify(index)};
+run({name:${JSON.stringify(name)},version:process.env.APP_VERSION??'1.0.0\\nnode',subcommands:[completion,{name:'deploy',args:{suggest:()=>['dynamic','other']}}]});`,
+  );
+  writeFileSync(join(dir, name), `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(app)} "$@"\n`, {
+    mode: 0o755,
+  });
+  const generate = (version?: string) =>
+    execFileSync(join(dir, name), ["completion", "bash"], {
+      encoding: "utf8",
+      env: { ...env, ...(version === undefined ? {} : { APP_VERSION: version }) },
+    });
+  /** Complete `deploy <word>` as the Tab with this COMP_TYPE would, giving COMPREPLY and what's printed. */
+  const tab = (script: string, type: string, word = "") => {
+    const fn = script.match(/complete -o nospace -F (\w+) /)![1];
+    const file = join(dir, `outdated-${serial++}.bash`);
+    writeFileSync(
+      file,
+      [
+        "complete() { :; }",
+        script,
+        `${fn.replace(/_complete$/, "_words")}() { _cli_before=( deploy ); _cli_word=${quote(word)}; _cli_bin=${quote(name)}; _cli_quote=''; _cli_replace=''; }`,
+        `PS1='$ '; COMP_LINE=${quote(`${name} deploy ${word}`)}; COMP_TYPE=${type}`,
+        fn,
+        'printf "%s\\n" "${COMPREPLY[@]}"',
+      ].join("\n"),
+    );
+    const result = spawnSync("bash", ["--norc", "--noprofile", file], { cwd: dir, env, encoding: "utf8" });
+    return { completions: result.stdout.split("\n").filter(Boolean), printed: result.stderr };
+  };
+  const message = `The completion script for ${name} is out of date. Load the output of \`${name} completion bash\` again.`;
+  const current = generate();
+  expect(tab(current, "63")).toEqual({ completions: ["dynamic ", "other "], printed: "" });
+  // Another version still completes, and Bash shows nothing beside it.
+  expect(tab(generate("0.9.0"), "63")).toEqual({ completions: ["dynamic ", "other "], printed: "" });
+  const otherProtocol = current.replace("SHELL_COMPLETION_PROTOCOL=1", "SHELL_COMPLETION_PROTOCOL=0");
+  expect(otherProtocol).not.toBe(current);
+  // The second Tab lists, so the message goes there, with the prompt again.
+  expect(tab(otherProtocol, "63")).toEqual({ completions: [], printed: `\n${message}\n$ ${name} deploy ` });
+  expect(tab(otherProtocol, "9")).toEqual({ completions: [], printed: "" });
+  // Bash before 4 doesn't say which Tab it is.
+  expect(tab(otherProtocol, "''").printed).toBe(`\n${message}\n$ ${name} deploy `);
 });
 
 bash("bundled finite parsers complete statically and larger grammars use runtime", () => {

@@ -9,7 +9,13 @@ import type { Spec, Subcommand } from "../types.js";
 import { compileCompletionSpec } from "./native.js";
 import { print } from "../util.js";
 
-import { completionName } from "./shell.js";
+import {
+  completionName,
+  completionProtocol,
+  outdatedExitCode,
+  scriptVersion,
+  versionMismatchExitCode,
+} from "./shell.js";
 
 function quote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
@@ -28,7 +34,14 @@ export function bashScript(spec: Spec): string {
   });
   return [
     `# Native Bash completions for ${spec.name.replace(/[\r\n]/g, " ")}. Load fresh output during shell startup.`,
-    runtime.replaceAll("@P@", prefix).replaceAll("@{", "${").replace("@DATA@", data.join("\n")),
+    runtime
+      .replaceAll("@P@", prefix)
+      .replaceAll("@{", "${")
+      .replace("@PROTOCOL@", String(completionProtocol))
+      .replace("@VERSION@", quote(scriptVersion(spec)))
+      .replaceAll("@OUTDATED@", String(outdatedExitCode))
+      .replaceAll("@MISMATCH@", String(versionMismatchExitCode))
+      .replace("@DATA@", data.join("\n")),
     `complete -o nospace -F ${prefix}_complete -- ${quote(spec.name)}`,
     "",
   ].join("\n");
@@ -462,11 +475,45 @@ function @P@_value {
   @P@_add "$@"
 }
 
+# Sets _cli_lines to the lines the CLI gives. A CLI that says this script is
+# out of date gives a message first: _cli_message, shown when the script
+# speaks another protocol and gets nothing else. For another version, the
+# completions still come, and Bash has nowhere to show it beside them.
 function @P@_callback {
+  _cli_lines=''
   command -v -- "$_cli_bin" >/dev/null 2>&1 || return
   local -a flags=( --shell bash --gate-options --raw )
   [[ $1 == values ]] && flags+=( --values-only )
-  SHELL_COMPLETION_GENERATOR=bash command "$_cli_bin" completion complete "@{flags[@]}" -- "@{_cli_before[@]}" "$_cli_word" 2>/dev/null
+  local -i code
+  _cli_lines=$(SHELL_COMPLETION_GENERATOR=bash SHELL_COMPLETION_PROTOCOL=@PROTOCOL@ SHELL_COMPLETION_CLI_VERSION=@VERSION@ command "$_cli_bin" completion complete "@{flags[@]}" -- "@{_cli_before[@]}" "$_cli_word" 2>/dev/null)
+  code=$?
+  if (( code == @OUTDATED@ )); then
+    _cli_message=$_cli_lines
+    _cli_lines=''
+  elif (( code == @MISMATCH@ )); then
+    if [[ $_cli_lines == *$'\n'* ]]; then _cli_lines=@{_cli_lines#*$'\n'}; else _cli_lines=''; fi
+  fi
+}
+
+# Readline has no place for a message. Print it above the prompt when Readline
+# lists completions there, and print the prompt again when it won't.
+function @P@_message {
+  local -i count=@{#COMPREPLY[@]}
+  local type=@{COMP_TYPE:-}
+  # One completion goes into the line, and the first Tab of two lists nothing.
+  (( count == 1 )) && return
+  [[ $type == 9 ]] && return
+  printf '\n%s' "$_cli_message" >&2
+  # Bash before 4 has no COMP_TYPE, and menu completion goes straight into the line.
+  if (( count == 0 )) || [[ $type != 63 && $type != 33 && $type != 64 ]]; then
+    printf '\n' >&2
+    # Prompt expansion is new in Bash 4.4.
+    if ( : "@{PS1@P}" ) 2>/dev/null; then
+      printf '%s' "@{PS1@P}$COMP_LINE" >&2
+    else
+      printf '%s' "$COMP_LINE" >&2
+    fi
+  fi
 }
 
 function @P@_records {
@@ -485,7 +532,8 @@ function @P@_values {
   local -i index row
   @P@_get a $_cli_arg callback
   if (( reply[0] )); then
-    @P@_records < <(@P@_callback values)
+    @P@_callback values
+    @P@_records <<< "$_cli_lines"
   else
     @P@_get a $_cli_arg parser
     if (( reply[0] )); then
@@ -636,6 +684,7 @@ function @P@_complete {
   local -a _cli_separators=( '=' ) _cli_matches=() _cli_incomplete=() _cli_names=()
   local -a _cli_seen=() _cli_repeated=() _cli_blocked=()
   local REPLY _cli_kind _cli_separator _cli_prefix='' _cli_word _cli_bin _cli_replace _cli_quote _cli_quotedprefix
+  local _cli_lines _cli_message=''
   local -i _cli_command=1 _cli_position=1 _cli_found=0 _cli_ended=0 _cli_allowed=1
   local -i _cli_open=0 _cli_valueindex=1 _cli_min=0 _cli_max=0 _cli_nonposix=0 _cli_ordered=0 _cli_unique=0
   local -i _cli_target=0 _cli_attach=0 _cli_arg=0 _cli_submode=0 _cli_required=0 _cli_fallback=0 _cli_values=1 i
@@ -645,7 +694,8 @@ function @P@_complete {
   if (( _cli_fallback )); then
     # The application resolves the complete scope of an unloaded subtree.
     _cli_submode=0
-    @P@_records < <(@P@_callback all)
+    @P@_callback all
+    @P@_records <<< "$_cli_lines"
   else
     @P@_values
     @P@_files
@@ -664,6 +714,7 @@ function @P@_complete {
   if [[ -n $_cli_quote ]] && (( @{#COMPREPLY[@]} == 1 && ! _cli_incomplete[0] )); then
     type compopt >/dev/null 2>&1 && compopt +o nospace 2>/dev/null
   fi
+  [[ -n $_cli_message ]] && @P@_message
   return 0
 }
 `;
