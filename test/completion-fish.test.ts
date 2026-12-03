@@ -9,6 +9,7 @@ import { fishScript } from "../src/completion/fish.js";
 import { complete } from "../src/completion/index.js";
 import { completion } from "../src/completion.js";
 import { formatCandidates } from "../src/completion/format.js";
+import { readNext } from "../src/completion/resolve.js";
 import type { Spec, Subcommand } from "../src/types.js";
 import { generator } from "./fuzz/generate.js";
 import { asArray } from "../src/util.js";
@@ -61,7 +62,21 @@ async function parity(spec: Spec, cases: readonly [readonly string[], string][])
         "fish",
         word,
       );
-      return `complete -c reference${index} -f -a ${quote(`(printf '%s\\n' ${lines.map(quote).join(" ")})`)}`;
+      const commands = new Set(
+        (await readNext(spec, before, word)).subcommands().flatMap(({ names }) => names),
+      );
+      // Native command rules keep descriptions separate; values and options
+      // use Fish's tab-described output and its corresponding matching rules.
+      const dynamic = lines.filter((line) => !commands.has(line.split("\t")[0]));
+      return [
+        `complete -c reference${index} -f -a ${quote(`(printf '%s\\n' ${dynamic.map(quote).join(" ")})`)}`,
+        ...lines
+          .filter((line) => commands.has(line.split("\t")[0]))
+          .map((line) => {
+            const [name, description] = line.split("\t");
+            return `complete -c reference${index} -f -a ${quote(quote(name))}${description ? ` -d ${quote(description)}` : ""}`;
+          }),
+      ].join("\n");
     }),
   );
   const reference = drive(
@@ -72,6 +87,21 @@ async function parity(spec: Spec, cases: readonly [readonly string[], string][])
     expect(actual[i], JSON.stringify(cases[i])).toEqual(reference[i]);
   }
 }
+
+fish("command descriptions do not participate in name matching", async () => {
+  const spec: Spec = {
+    name: "description-matching",
+    subcommands: [{ name: "run", description: "m" }],
+  };
+  expect(drive(fishScript(spec), ["description-matching m", "description-matching rn"])).toEqual([
+    [],
+    ["run\tm"],
+  ]);
+  await parity(spec, [
+    [[], "m"],
+    [[], "rn"],
+  ]);
+});
 
 fish(
   "native static rules match the in-process parser across scopes, arguments, and relationships",
