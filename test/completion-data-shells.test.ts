@@ -475,7 +475,7 @@ for (const shell of shells) {
       writeFileSync(
         app,
         `import {run,completion} from ${JSON.stringify(index)};
-run({name:${JSON.stringify(name)},version:process.env.APP_VERSION??'1.0.0\\nnode',subcommands:[completion,{name:'deploy',args:{suggest:()=>['dark','dawn']}},{name:'remote',loadSpec:()=>({name:'remote',args:{suggestions:['lake','lamp']}})}]});`,
+run({name:${JSON.stringify(name)},version:process.env.APP_VERSION??'1.0.0\\nnode',subcommands:[completion,{name:'deploy',args:{suggest:()=>['kale','kart']}},{name:'remote',loadSpec:()=>({name:'remote',args:{suggestions:['yak','yam']}})}]});`,
       );
       writeFileSync(join(dir, name), `#!/bin/sh\nexec '${process.execPath}' '${app}' "$@"\n`, {
         mode: 0o755,
@@ -485,7 +485,9 @@ run({name:${JSON.stringify(name)},version:process.env.APP_VERSION??'1.0.0\\nnode
           env: { ...env, ...(version === undefined ? {} : { APP_VERSION: version }) },
           encoding: "utf8",
         });
-      const lines = [`${name} deploy d`, `${name} remote l`, `${name} deploy x`];
+      // PowerShell completes file names when a completer gives nothing, so
+      // no file in the test's directory starts with these words.
+      const lines = [`${name} deploy k`, `${name} remote y`, `${name} deploy x`];
       const message = `The completion script for ${name} is out of date. Load the output of \`${name} completion ${shell}\` again.`;
       const shown = (script: string) =>
         engine(shell, script, lines).map((matches) =>
@@ -493,12 +495,12 @@ run({name:${JSON.stringify(name)},version:process.env.APP_VERSION??'1.0.0\\nnode
         );
       const values = [
         [
-          { value: "dark", text: "dark", description: "dark" },
-          { value: "dawn", text: "dawn", description: "dawn" },
+          { value: "kale", text: "kale", description: "kale" },
+          { value: "kart", text: "kart", description: "kart" },
         ],
         [
-          { value: "lake", text: "lake", description: "lake" },
-          { value: "lamp", text: "lamp", description: "lamp" },
+          { value: "yak", text: "yak", description: "yak" },
+          { value: "yam", text: "yam", description: "yam" },
         ],
         [],
       ];
@@ -520,7 +522,7 @@ run({name:${JSON.stringify(name)},version:process.env.APP_VERSION??'1.0.0\\nnode
         text: word,
         description: message,
       });
-      expect(shown(generate("0.9.0"))).toEqual([[...values[0], note("d")], [...values[1], note("l")], []]);
+      expect(shown(generate("0.9.0"))).toEqual([[...values[0], note("k")], [...values[1], note("y")], []]);
       const otherProtocol = current.replace(/(SHELL_COMPLETION_PROTOCOL\W+)1/, "$10");
       expect(otherProtocol).not.toBe(current);
       expect(shown(otherProtocol)).toEqual([[], [], []]);
