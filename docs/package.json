@@ -28,6 +28,7 @@
     "@types/mdx": "^2.0.14",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "twoslash": "^0.3.9",
     "typescript": "^6.0.3",
     "vitest": "^5.0.5",
     "wrangler": "^4.161.0"

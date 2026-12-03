@@ -4,6 +4,7 @@ import { t } from "@/i18n";
 import { Playground, type PlaygroundProps, type Source } from "@/playground/components/Playground";
 import { specRanges } from "@/playground/ranges";
 import { scenarios } from "@/playground/scenarios";
+import { sourceTypes, type TypeAt } from "@/playground/twoslash";
 
 const files = import.meta.glob<string>("/src/playground/scenarios/**/*.ts", {
   query: "?raw",
@@ -13,18 +14,74 @@ const files = import.meta.glob<string>("/src/playground/scenarios/**/*.ts", {
 const theme = createCssVariablesTheme({ name: "tokens", variablePrefix: "--shiki-" });
 const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** Each line of `source`, highlighted. */
-async function highlight(source: string): Promise<string[]> {
+const span = (color: string | undefined, text: string, attrs = "") =>
+  `<span style="color:${color}"${attrs}>${escape(text)}</span>`;
+
+/** `docs`, with `code` in it as code. */
+const prose = (docs: string) => escape(docs).replace(/`([^`]+)`/g, "<code>$1</code>");
+
+/**
+ * Each line of `source`, highlighted, and what TypeScript says about its
+ * words, `typesAt`: the type highlighted, then the documentation. Each word
+ * it says something about has its index in them as `data-type`.
+ */
+async function highlight(source: string, typesAt: TypeAt[]): Promise<Pick<Source, "code" | "types">> {
+  const key = (type: TypeAt) => `${type.text}\0${type.docs ?? ""}`;
+  const unique = [...new Map(typesAt.map((type) => [key(type), type])).values()];
+  const keys = unique.map(key);
   const { tokens } = await codeToTokens(source.trimEnd(), { lang: "ts", theme });
-  return tokens.map((line) =>
-    line.map((token) => `<span style="color:${token.color}">${escape(token.content)}</span>`).join(""),
+  const code = tokens.map((line, n) => {
+    const here = typesAt.filter((type) => type.line === n);
+    const edges = here.flatMap((type) => [type.character, type.character + type.length]);
+    let end = 0;
+    return line
+      .map((token) => {
+        const start = end;
+        end += token.content.length;
+        // A token is cut where a word with a type starts or ends.
+        const cuts = [...new Set([start, ...edges.filter((at) => at > start && at < end), end])].sort(
+          (a, b) => a - b,
+        );
+        return cuts
+          .slice(0, -1)
+          .map((from, i) => {
+            const to = cuts[i + 1];
+            const type = here.find((t) => t.character <= from && to <= t.character + t.length);
+            const attrs = type ? ` data-type="${keys.indexOf(key(type))}"` : "";
+            return span(token.color, token.content.slice(from - start, to - start), attrs);
+          })
+          .join("");
+      })
+      .join("");
+  });
+  const types = await Promise.all(
+    unique.map(async ({ text, docs }) => {
+      const { tokens } = await codeToTokens(text, { lang: "ts", theme });
+      const signature = tokens
+        .map((line) => line.map((token) => span(token.color, token.content)).join(""))
+        .join("\n");
+      return `<div class="signature">${signature}</div>` + (docs ? `<p class="docs">${prose(docs)}</p>` : "");
+    }),
   );
+  return { code, types };
 }
 
 const sources: Record<string, Source> = {};
-for (const { path } of scenarios.flatMap((scenario) => scenario.files)) {
-  const source = files[`/src/playground/scenarios/${path}`];
-  sources[path] = { code: await highlight(source), ranges: specRanges(source) };
+for (const scenario of scenarios) {
+  for (const { path } of scenario.files) {
+    const source = files[`/src/playground/scenarios/${path}`];
+    // The other files of the scenario, which this one can import, by their names beside it.
+    const dir = path.slice(0, path.lastIndexOf("/") + 1);
+    const siblings = Object.fromEntries(
+      scenario.files
+        .filter((file) => file.path !== path)
+        .map((file) => [file.path.slice(dir.length), files[`/src/playground/scenarios/${file.path}`]]),
+    );
+    sources[path] = {
+      ...(await highlight(source, sourceTypes(source, siblings))),
+      ranges: specRanges(source),
+    };
+  }
 }
 const props: PlaygroundProps = {
   tabs: Object.fromEntries(scenarios.map((scenario) => [scenario.id, t(scenario.tab)])),

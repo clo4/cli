@@ -12,8 +12,10 @@ import "../playground.css";
 
 /** What the page works out for each file of the scenarios as it's built. */
 export interface Source {
-  /** Each line, highlighted. */
+  /** Each line, highlighted. A word TypeScript says something about has its index in `types` as `data-type`. */
   code: string[];
+  /** What TypeScript says about its words: the type, highlighted, then the documentation. */
+  types: string[];
   ranges: Ranges;
 }
 
@@ -82,7 +84,7 @@ export function Playground(props: PlaygroundProps) {
             <Code
               files={scenarios
                 .find((s) => s.id === id)!
-                .files.map(({ path }) => ({ path, code: props.sources[path].code }))}
+                .files.map(({ path }) => ({ path, ...props.sources[path] }))}
               shown={pg.file()}
               lit={pg.highlight().lines}
               kind={pg.highlight().kind}

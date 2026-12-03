@@ -218,8 +218,39 @@
 }
 
 .stage .code {
+  position: relative;
   min-width: 0;
   animation: fade-in var(--ease-slow);
+  /* A word whose hover is open. */
+  & [data-open] {
+    border-radius: 3px;
+    background: var(--hl);
+  }
+  & .hover {
+    position: absolute;
+    z-index: 3;
+    max-width: min(480px, 100%);
+    padding: 6px 10px;
+    /* Pointing passes through to the source. */
+    pointer-events: none;
+    animation: pop-in var(--ease);
+    &.leaving {
+      animation: hover-out var(--ease) forwards;
+    }
+    & .signature {
+      font: 12px/1.6 var(--mono);
+      white-space: pre-wrap;
+    }
+    & .docs {
+      margin: 6px 0 2px;
+      font: var(--text-xs) / 1.5 var(--sans);
+      color: var(--muted);
+    }
+    & code {
+      font-family: var(--mono);
+      color: var(--fg);
+    }
+  }
   & .files {
     display: flex;
     overflow-x: auto;
@@ -270,7 +301,7 @@
     overflow-x: auto;
     font: 13px/1.85 var(--mono);
   }
-  & code {
+  & pre > code {
     display: block;
     position: relative;
     isolation: isolate;
@@ -408,6 +439,12 @@
 
 @keyframes fade-in {
   from {
+    opacity: 0;
+  }
+}
+
+@keyframes hover-out {
+  to {
     opacity: 0;
   }
 }
