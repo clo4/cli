@@ -53,6 +53,23 @@ The command's name, or its aliases. Names are case-sensitive and cannot start wi
 
 Shown in help. Its first line is also what the completion scripts show beside the name.
 
+### `version` [#subcommand-version]
+
+`string`
+
+The command's version, shown in a `Version:` section at the end of its help and printed by [`CLI.version`](./built-ins.mdx#version) when that option is in its `options`. Usually only the root has one, but a command released on its own can have its own. A command behind a `loadSpec` gives its version from the command it loads.
+
+It can be any text, on one line or several, such as your CLI's version with the versions of what it runs on. An indented block after a leading newline is dedented, as in a description.
+
+```ts
+version: `
+  demo ${pkg.version}
+  node ${process.version}
+`,
+```
+
+Keep it the same for a whole release. A completion script someone saved compares the root's version with the installed CLI's, and asks them to load the script again when they differ. [Install shell completion](../guides/install-completion.mdx#out-of-date) has more.
+
 ### `args` [#subcommand-args]
 
 `Arg | [Arg, Arg, ...Arg[]]`

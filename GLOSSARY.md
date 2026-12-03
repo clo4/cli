@@ -60,4 +60,8 @@ These terms are for internal discussions. Public documentation should use famili
 
 **Suggester**: A function in an argument's `suggest` that works out its suggestions when the user presses Tab. It gets what the action would get from the line so far, as strings, and the word being typed. _Avoid_: generator
 
+**Completion protocol**: What a shell script and the CLI's `completion complete` callback agree on: the flags and environment the script gives, and the lines and exit codes it gets back. It has a version, which a script sends so that a CLI with another one can say the script is out of date. Only the way it says so never changes.
+
+**Version**: The text a command's `version` holds, shown in its help and printed by `CLI.version`. Completion compares the root's with a script's to tell that the script is out of date.
+
 **Spec check**: An assertion from `./testing` that a spec is one the parser reads the way help and completion present it.

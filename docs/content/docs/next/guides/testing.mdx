@@ -95,6 +95,7 @@ The checks include these naming and argument rules:
 - An optional argument that takes one value is the option's only argument. An optional variadic argument can follow required arguments.
 - Each option and subcommand can be written the way help and completion present it. Global options are checked with the parser settings of every command that inherits them.
 - Defaults can be used where they are defined and pass their argument's parser. `dependsOn` and `exclusiveOn` refer to options available where the option can be used.
+- A `version` has text, and no NUL character. Every command that lists `CLI.version`, or a copy of it, has a `version`.
 
 These are checks of the spec, not tests of your application. Test action behavior and custom validation separately. [Test command invocations](./testing-commands.mdx) covers parsing and dispatch with explicit `argv`.
 

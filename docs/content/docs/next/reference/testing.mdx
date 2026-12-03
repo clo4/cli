@@ -25,7 +25,7 @@ import { spec } from "../src/spec.ts";
 test("the spec is valid", check(spec));
 ```
 
-It loads every command, including those behind a `loadSpec`, and checks names, argument order, defaults and option relationships. Option names must start with a dash, and subcommand names must not. Children cannot reuse inherited global option names. An optional argument that takes one value must be the option's only argument; an optional variadic argument can follow required arguments.
+It loads every command, including those behind a `loadSpec`, and checks names, argument order, defaults, option relationships and versions. Option names must start with a dash, and subcommand names must not. Children cannot reuse inherited global option names. An optional argument that takes one value must be the option's only argument; an optional variadic argument can follow required arguments.
 
 Global options are checked wherever they can be used, including with each descendant's parser settings. The [validation guide](../guides/testing.mdx#what-gets-checked) describes the checks.
 

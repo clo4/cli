@@ -16,6 +16,7 @@ title: "Unreleased"
 - `requiresSubcommand` is removed. Omit `args` when a command accepts only subcommands. Commands without an action check required inputs before printing help.
 - Option names must start with a dash and contain at least one character after it, including in literal mode. Names such as `+v`, `/v`, a lone `-` or `+`, and bare names are no longer supported. Subcommand names cannot start with a dash.
 - The `options.options` map is removed. Use `has`, `get`, `all` and `count`.
+- Completion scripts saved from earlier releases get no completions from the CLI. Load the script at shell startup instead, or save it again.
 
 ## Added
 
@@ -23,6 +24,10 @@ title: "Unreleased"
 - Native completion for Bash 3.2+, Zsh, Fish, PowerShell and Nushell 0.116+. Static suggestions, file paths and parser values that can be listed in advance complete without starting the CLI.
 - `analyze(spec, argv)` from `@clo4/cli/analyze` describes each token, reports parsing problems with their positions, and returns parsed inputs for valid lines without running an action.
 - `Suggestion.incomplete` keeps the cursor directly after a suggestion such as `user@`, ready for more text.
+- A command's `version`, shown at the end of its help. It can be any text, on one line or several.
+- `CLI.version`, a `-v` and `--version` option that prints the version of the command that lists it.
+- Completion scripts that are out of date say so when they call the CLI: when they speak another completion protocol, or were generated for another root `version`. The message asks you to load the script again.
+- Spec checks that versions have text, and that every command with `CLI.version` has a version.
 
 ## Changed
 

@@ -1,9 +1,9 @@
 ---
 title: Built-ins
-description: Help and completion, as ordinary options and subcommands.
+description: Help, version and completion, as ordinary options and subcommands.
 ---
 
-The built-ins are an option and two subcommands, written with the same fields as yours. Every CLI should include `CLI.help` in its root options and `CLI.completion` in its root subcommands. `CLI.helpCommand` is optional. You can copy a built-in and change a field or write your own equivalent. [Help and completion](../concepts/help-and-completion.mdx) shows them in use.
+The built-ins are two options and two subcommands, written with the same fields as yours. Every CLI should include `CLI.help` in its root options and `CLI.completion` in its root subcommands. `CLI.version` and `CLI.helpCommand` are optional. You can copy a built-in and change a field or write your own equivalent. [Help and completion](../concepts/help-and-completion.mdx) shows them in use.
 
 ## `help` [#help]
 
@@ -23,6 +23,30 @@ const help: Option;
 ```
 
 Its type says what its names are, so [`spec`](./specs-and-commands.mdx#spec-function) knows `--help` in every command.
+
+## `version` [#version]
+
+```ts
+const version: Option;
+```
+
+`-v` and `--version`, as an [option](./specs-and-commands.mdx#option) whose action prints the [`version`](./specs-and-commands.mdx#subcommand-version) of the command that lists it, dedented and otherwise exactly as written. Add it to the root's `options`, beside a `version` on the root:
+
+```ts
+import pkg from "../package.json" with { type: "json" };
+
+const spec = CLI.spec({
+  name: "demo",
+  version: pkg.version,
+  options: [CLI.help, CLI.version],
+});
+```
+
+It isn't global, so subcommands are free to use `-v` for something else. Like `--help`, it works without the command's required arguments and options. Before a subcommand, as in `demo -v deploy`, it still prints the version of the command that lists it.
+
+To use other names, copy it: `{ ...CLI.version, name: "--version" }`. The [spec checks](./testing.mdx) recognize a copy by its action, and report one on a command without a `version`.
+
+A JSON import gives only a default export, so `import { version } from "../package.json"` doesn't work outside a bundler. A bundler inlines the default import too, which suits a CLI compiled to a single executable. Compiled with `tsc` instead, importing `../package.json` from `src/` moves the output to `dist/src/` and copies `package.json` there. Set `rootDir` and `tsc` reports it as an error (TS6059) instead.
 
 ## `helpCommand` [#helpcommand]
 

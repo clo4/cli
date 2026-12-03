@@ -14,7 +14,7 @@ The package is ESM-only. Type inference requires TypeScript 6.0 or later.
 
 ## Example
 
-Every CLI should include `CLI.help` once in its root `options` and `CLI.completion` once in its root `subcommands`. The help option is inherited by every descendant. `CLI.helpCommand` is an optional additional way to access help.
+Every CLI should include `CLI.help` once in its root `options` and `CLI.completion` once in its root `subcommands`. The help option is inherited by every descendant. `CLI.helpCommand` is an optional additional way to access help, and `CLI.version` prints the root's `version`.
 
 Follow [Set up a CLI project](https://clo4.net/cli/docs/next/guides/setting-up-a-project) for project structure, a spec test, application output and initialization.
 

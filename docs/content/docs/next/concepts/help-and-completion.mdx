@@ -50,6 +50,43 @@ The built-ins are plain objects. Copy one with object spread to change its field
 
 For help after a command name, use `demo build --help`. The help command belongs to the command whose `subcommands` lists it, so adding it at the root provides `demo help build`.
 
+## Version
+
+Give the root a [`version`](../reference/specs-and-commands.mdx#subcommand-version), and help shows it last. Add `CLI.version` to the root's options to print it with `demo --version`:
+
+```ts
+const spec = CLI.spec({
+  name: "demo",
+  version: `
+    demo ${pkg.version}
+    node ${process.version}
+  `,
+  options: [CLI.help, CLI.version],
+});
+```
+
+```
+$ demo --version
+demo 1.4.2
+node v26.13.1
+```
+
+```
+$ demo --help
+Usage:
+  demo [flags]
+
+Flags:
+  -h, --help     Print a help message
+  -v, --version  Print the version
+
+Version:
+  demo 1.4.2
+  node v26.13.1
+```
+
+A version can be any text, on one line or several. Keep it the same for a whole release: completion scripts compare it to tell when they're out of date.
+
 ## Completion suggestions
 
 An argument can offer fixed suggestions, dynamic suggestions or file paths. These fields work on both positional and option arguments.
@@ -135,7 +172,7 @@ Here, `loadPlugins` is application code. Keep any initialization that your sugge
 
 ## Installing the scripts
 
-[Install shell completion](../guides/install-completion.mdx) shows startup configuration for Bash, Zsh, Fish, PowerShell and Nushell. Generate the script at shell startup so it matches the installed CLI. The command must be available by its installed executable name.
+[Install shell completion](../guides/install-completion.mdx) shows startup configuration for Bash, Zsh, Fish, PowerShell and Nushell. Generate the script at shell startup so it matches the installed CLI. The command must be available by its installed executable name. A script that's saved instead says so when it [goes out of date](../guides/install-completion.mdx#out-of-date).
 
 ## Complete a command line anywhere
 
