@@ -861,16 +861,30 @@ test("runtime: a help command with a copied action still completes names", async
   expect(values(await resolve(spec, ["help"], ""))).toContain("remote");
 });
 
-test("every shell callback sets SHELL_COMPLETION_GENERATOR", () => {
-  for (const shell of ["bash", "zsh"] as const) {
-    expectIncludes(
-      shellScript(fixture, shell),
-      `SHELL_COMPLETION_GENERATOR${shell === "bash" || shell === "zsh" ? "=" : " = '"}${shell}`,
-    );
+test("every shell callback sets the generator, protocol and CLI version", () => {
+  const versioned: Spec = { ...fixture, version: "\n  forge 2.1.0\n  it's quoted\n" };
+  const set = {
+    bash: (name: string, value: string) => `${name}=${value}`,
+    zsh: (name: string, value: string) => `${name}=${value}`,
+    fish: (name: string, value: string) => `set -lx ${name} ${value}`,
+    powershell: (name: string, value: string) => `$env:${name}=${value}`,
+    nushell: (name: string, value: string) => `${name}: ${value}`,
+  };
+  const quoted = {
+    bash: "'forge 2.1.0\nit'\\''s quoted'",
+    zsh: "'forge 2.1.0\nit'\\''s quoted'",
+    fish: "'forge 2.1.0\nit\\'s quoted'",
+    powershell: "'forge 2.1.0\nit''s quoted'",
+    nushell: '"forge 2.1.0\nit\'s quoted"',
+  };
+  for (const shell of ["bash", "zsh", "fish", "powershell", "nushell"] as const) {
+    const script = shellScript(versioned, shell);
+    const generator = shell === "powershell" ? "'powershell'" : shell;
+    const protocol = shell === "powershell" || shell === "nushell" ? "'1'" : "1";
+    expectIncludes(script, set[shell]("SHELL_COMPLETION_GENERATOR", generator));
+    expectIncludes(script, set[shell]("SHELL_COMPLETION_PROTOCOL", protocol));
+    expectIncludes(script, set[shell]("SHELL_COMPLETION_CLI_VERSION", quoted[shell]));
   }
-  expectIncludes(shellScript(fixture, "fish"), "set -lx SHELL_COMPLETION_GENERATOR fish");
-  expectIncludes(shellScript(fixture, "powershell"), "SHELL_COMPLETION_GENERATOR='powershell'");
-  expectIncludes(shellScript(fixture, "nushell"), "with-env {SHELL_COMPLETION_GENERATOR: nushell}");
 });
 
 /** Whether `command` runs on this machine. */

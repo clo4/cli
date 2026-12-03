@@ -1,7 +1,14 @@
 /** Native Nushell completion, loaded only by `completion nushell`. */
 import type { Spec, Subcommand } from "../types.js";
 import { compileCompletionSpec } from "./native.js";
-import { completionName, nuQuote } from "./shell.js";
+import {
+  completionName,
+  completionProtocol,
+  nuQuote,
+  outdatedExitCode,
+  scriptVersion,
+  versionMismatchExitCode,
+} from "./shell.js";
 import { print } from "../util.js";
 
 export function nushellScript(spec: Spec): string {
@@ -18,6 +25,10 @@ export function nushellScript(spec: Spec): string {
     runtime
       .replaceAll("@P@", prefix)
       .replace("@NAMES@", names)
+      .replace("@PROTOCOL@", String(completionProtocol))
+      .replace("@VERSION@", nuQuote(scriptVersion(spec)))
+      .replaceAll("@OUTDATED@", String(outdatedExitCode))
+      .replaceAll("@MISMATCH@", String(versionMismatchExitCode))
       .replace("@DATA@", nuQuote(JSON.stringify(data))),
     "",
   ].join("\n");
@@ -170,14 +181,22 @@ def @P@_argument [d: record, state: record] {
   if $index <= ($ids | length) { $s.arg = ($ids | get ($index - 1)) } else if ($ids | is-not-empty) and (@P@_num $d a ($ids | last) variadic) == 1 { $s.arg = ($ids | last) }
   $s
 }
+# A CLI that says this script is out of date gives a message first, as a note
+# for the completer to show beside the completions, which still follow unless
+# it's for another protocol.
 def @P@_callback [bin: string, before: list<string>, word: string, values: bool] {
   if (which $bin | is-empty) { return [] }
   let flags = if $values { [--shell nushell --gate-options --raw --values-only] } else { [--shell nushell --gate-options --raw] }
-  let output = (with-env {SHELL_COMPLETION_GENERATOR: nushell} { ^$bin completion complete ...$flags -- ...$before $word | complete })
-  $output.stdout | lines | each {|line|
+  let variables = {SHELL_COMPLETION_GENERATOR: nushell, SHELL_COMPLETION_PROTOCOL: '@PROTOCOL@', SHELL_COMPLETION_CLI_VERSION: @VERSION@}
+  let output = (with-env $variables { ^$bin completion complete ...$flags -- ...$before $word | complete })
+  let lines = ($output.stdout | lines)
+  let outdated = $output.exit_code in [@OUTDATED@ @MISMATCH@] and ($lines | is-not-empty)
+  let note = if $outdated { [{value: '', description: $lines.0, incomplete: true, note: true}] } else { [] }
+  let lines = if $output.exit_code == @OUTDATED@ { [] } else if $outdated { $lines | skip 1 } else { $lines }
+  $note ++ ($lines | each {|line|
     let fields = ($line | split row (char tab))
     if ($fields | length) == 3 { {value: $fields.0, description: $fields.1, incomplete: ($fields.2 == '1')} }
-  } | compact
+  } | compact)
 }
 def @P@_add [state: record, name: string, description: string, incomplete: bool] {
   mut s = $state
@@ -246,7 +265,9 @@ def @P@_candidates [d: record, words: list<string>] {
   if $s.fallback == 1 { return (@P@_callback $bin $before $word false) }
   if $s.arg > 0 and $s.values == 1 {
     if (@P@_num $d a $s.arg callback) == 1 {
-      for candidate in (@P@_callback $bin $before $word true) { $s = (@P@_value $d $s $candidate.value $candidate.description $candidate.incomplete) }
+      for candidate in (@P@_callback $bin $before $word true) {
+        if ($candidate.note? == true) { $s.results ++= [$candidate] } else { $s = (@P@_value $d $s $candidate.value $candidate.description $candidate.incomplete) }
+      }
     } else if (@P@_num $d a $s.arg parser) == 1 {
       let input = ($word | str substring ($s.prefix | str length --utf-8-bytes)..)
       let index = (@P@_get $d a $s.arg parserInputs | enumerate | where {|entry| $entry.item == $input } | get -o 0.index)
@@ -334,7 +355,9 @@ $env.config.completions.external.completer = {|token, place, buffer|
     })
     return (do $@P@_previous ...$args)
   }
-  let candidates = (@P@_candidates $@P@_data $words | each {|candidate| {
+  let found = (@P@_candidates $@P@_data $words)
+  let notes = ($found | where {|candidate| $candidate.note? == true })
+  let candidates = ($found | where {|candidate| $candidate.note? != true } | each {|candidate| {
     value: (@P@_quote $candidate.value), display_override: $candidate.value, description: $candidate.description,
     append_whitespace: (not $candidate.incomplete), path: ($candidate | get -o path | default false)
   }})
@@ -344,6 +367,12 @@ $env.config.completions.external.completer = {|token, place, buffer|
   let values = ($candidates | where not path | reject path)
   let paths = ($candidates | where path | reject path)
   let matches = (with-env {'@P@_matches': $values} { $input | commandline complete --detailed })
-  {completions: (($matches | each {|entry| $entry | reject -o span}) ++ $paths), options: {filter: false}}
+  let completions = (($matches | each {|entry| $entry | reject -o span}) ++ $paths)
+  # A note can only show in the menu beside other completions. Choosing it
+  # gives back the word as it was. Alone, Nu would put it in the line unseen.
+  let notes = if ($completions | is-empty) { [] } else {
+    $notes | each {|note| {value: ($words | last), display_override: 'out of date', description: $note.description, append_whitespace: false} }
+  }
+  {completions: ($completions ++ $notes), options: {filter: false}}
 }
 `;

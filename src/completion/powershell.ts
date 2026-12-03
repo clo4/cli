@@ -1,7 +1,14 @@
 /** Native PowerShell completion, loaded only by `completion powershell`. */
 import type { Spec, Subcommand } from "../types.js";
 import { compileCompletionSpec } from "./native.js";
-import { completionName, psQuote } from "./shell.js";
+import {
+  completionName,
+  completionProtocol,
+  outdatedExitCode,
+  psQuote,
+  scriptVersion,
+  versionMismatchExitCode,
+} from "./shell.js";
 import { print } from "../util.js";
 
 export function powershellScript(spec: Spec): string {
@@ -19,6 +26,10 @@ export function powershellScript(spec: Spec): string {
     runtime
       .replaceAll("@P@", prefix)
       .replace("@NAME@", psQuote(spec.name))
+      .replace("@PROTOCOL@", String(completionProtocol))
+      .replace("@VERSION@", psQuote(scriptVersion(spec)))
+      .replaceAll("@OUTDATED@", String(outdatedExitCode))
+      .replaceAll("@MISMATCH@", String(versionMismatchExitCode))
       .replace("@DATA@", data.join("\n")),
     "",
   ].join("\n");
@@ -167,9 +178,19 @@ function @P@_candidates {
     if ($word.Length -eq 0) { $arguments+='--empty-word' }
     $arguments+='--'; $arguments+=@($before)
     if ($word.Length) { $arguments+=$word }
-    $previous=$env:SHELL_COMPLETION_GENERATOR
-    try { $env:SHELL_COMPLETION_GENERATOR='powershell'; $lines=@(& $bin @arguments 2>$null) }
-    finally { $env:SHELL_COMPLETION_GENERATOR=$previous }
+    $generator=$env:SHELL_COMPLETION_GENERATOR; $protocol=$env:SHELL_COMPLETION_PROTOCOL; $version=$env:SHELL_COMPLETION_CLI_VERSION
+    try {
+      $env:SHELL_COMPLETION_GENERATOR='powershell'; $env:SHELL_COMPLETION_PROTOCOL='@PROTOCOL@'; $env:SHELL_COMPLETION_CLI_VERSION=@VERSION@
+      $lines=@(& $bin @arguments 2>$null); $code=$LASTEXITCODE
+    }
+    finally { $env:SHELL_COMPLETION_GENERATOR=$generator; $env:SHELL_COMPLETION_PROTOCOL=$protocol; $env:SHELL_COMPLETION_CLI_VERSION=$version }
+    # A CLI that says this script is out of date gives a message first, as a
+    # note for the completer to show beside the completions, which still
+    # follow unless it's for another protocol.
+    if (($code -eq @OUTDATED@ -or $code -eq @MISMATCH@) -and $lines.Count) {
+      $s.results.Add(@{value=''; description=$lines[0]; incomplete=$true; note=$true})
+      $lines=if ($code -eq @OUTDATED@) { @() } else { @($lines | Select-Object -Skip 1) }
+    }
     foreach ($line in $lines) {
       $parts=$line -split "\x09",3
       if ($parts.Count -eq 3) { __value $parts[0] $parts[1] ($parts[2] -ceq '1') }
@@ -297,13 +318,23 @@ Register-ArgumentCompleter -Native -CommandName @NAME@ -ScriptBlock {
     }
     $before+=if ($element -is [Management.Automation.Language.StringConstantExpressionAst]) { $element.Value } else { $element.Extent.Text }
   }
+  $results=[Collections.Generic.List[object]]::new(); $notes=@()
   foreach ($match in (@P@_candidates $before $partial $bin)) {
+    if ($match.note) { $notes+=$match.description; continue }
     if (-not $match.path -and -not $match.value.StartsWith($partial,[StringComparison]::OrdinalIgnoreCase)) { continue }
     $text=$match.value
     if ($text -match '[\s\x27"\x60$&|;,(){}<>@#\u2018-\u201e]') { $text="'"+[regex]::Replace($text,"['\u2018-\u201b]",'$&$&')+"'" }
     $tooltip=if ($match.description.Length) { $match.description } else { $match.value }
     $type=if ($match.path) { if ($match.incomplete) { 'ProviderContainer' } else { 'ProviderItem' } } else { 'ParameterValue' }
-    [Management.Automation.CompletionResult]::new($text,$match.value,$type,$tooltip)
+    $results.Add([Management.Automation.CompletionResult]::new($text,$match.value,$type,$tooltip))
   }
+  # A note can only show in the list beside other completions, as itself,
+  # since a list without a menu shows no tooltips. Choosing it gives back the
+  # word as it was, so there has to be one: a completion's text can't be
+  # empty. Alone, PowerShell would put it in the line unseen.
+  if ($results.Count -and $wordToComplete.Length) {
+    foreach ($note in $notes) { $results.Add([Management.Automation.CompletionResult]::new($wordToComplete,$note,'ParameterValue',$note)) }
+  }
+  $results
 }
 `;

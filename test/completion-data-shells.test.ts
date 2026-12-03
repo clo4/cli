@@ -19,7 +19,9 @@ import { buildCompletion } from "./build-completion.js";
 import { captureConsole, run } from "./helpers.js";
 
 const dir = mkdtempSync(join(tmpdir(), "cli-native-data-"));
-const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, NU_LOG_LEVEL: "error" };
+// Without the protocol the tests set, so the scripts have to set it themselves.
+const { SHELL_COMPLETION_PROTOCOL: _, ...inherited } = process.env;
+const env = { ...inherited, PATH: `${dir}:${process.env.PATH}`, NU_LOG_LEVEL: "error" };
 const ps = process.env.POWERSHELL_BIN ?? "pwsh";
 const shells = ["powershell", "nushell"] as const;
 type Shell = (typeof shells)[number];
@@ -459,6 +461,69 @@ run({name:${JSON.stringify(name)},options:[{name:'--tag',isPersistent:true,args:
       ]);
       expect(live[0].map((m) => m.value)).toEqual(["dynamic"]);
       expect(live[1].map((m) => m.value)).toEqual(["--target=prod value-target"]);
+    },
+  );
+}
+
+for (const shell of shells) {
+  test.skipIf(!available[shell] || process.platform === "win32")(
+    `${shell} shows the CLI's message for a script that's out of date beside other completions`,
+    () => {
+      const name = `native-outdated-${shell}`;
+      const app = join(dir, `${name}.mjs`);
+      const index = pathToFileURL(join(dir, "dist", "index.js")).href;
+      writeFileSync(
+        app,
+        `import {run,completion} from ${JSON.stringify(index)};
+run({name:${JSON.stringify(name)},version:process.env.APP_VERSION??'1.0.0\\nnode',subcommands:[completion,{name:'deploy',args:{suggest:()=>['dark','dawn']}},{name:'remote',loadSpec:()=>({name:'remote',args:{suggestions:['lake','lamp']}})}]});`,
+      );
+      writeFileSync(join(dir, name), `#!/bin/sh\nexec '${process.execPath}' '${app}' "$@"\n`, {
+        mode: 0o755,
+      });
+      const generate = (version?: string) =>
+        execFileSync(join(dir, name), ["completion", shell], {
+          env: { ...env, ...(version === undefined ? {} : { APP_VERSION: version }) },
+          encoding: "utf8",
+        });
+      const lines = [`${name} deploy d`, `${name} remote l`, `${name} deploy x`];
+      const message = `The completion script for ${name} is out of date. Load the output of \`${name} completion ${shell}\` again.`;
+      const shown = (script: string) =>
+        engine(shell, script, lines).map((matches) =>
+          matches.map(({ value, text, description }) => ({ value, text, description })),
+        );
+      const values = [
+        [
+          { value: "dark", text: "dark", description: "dark" },
+          { value: "dawn", text: "dawn", description: "dawn" },
+        ],
+        [
+          { value: "lake", text: "lake", description: "lake" },
+          { value: "lamp", text: "lamp", description: "lamp" },
+        ],
+        [],
+      ];
+      if (shell === "nushell") {
+        // Nu shows no description for a value that has none.
+        for (const matches of values) {
+          for (const match of matches) {
+            match.description = "";
+          }
+        }
+      }
+      const current = generate();
+      expect(shown(current)).toEqual(values);
+      // Choosing the note gives back the word as it was. With nothing else to
+      // show, there's no note either.
+      // PowerShell's list shows no tooltips, so the note is the message itself.
+      const note = (word: string) => ({
+        value: shell === "nushell" ? "out of date" : message,
+        text: word,
+        description: message,
+      });
+      expect(shown(generate("0.9.0"))).toEqual([[...values[0], note("d")], [...values[1], note("l")], []]);
+      const otherProtocol = current.replace(/(SHELL_COMPLETION_PROTOCOL\W+)1/, "$10");
+      expect(otherProtocol).not.toBe(current);
+      expect(shown(otherProtocol)).toEqual([[], [], []]);
     },
   );
 }
