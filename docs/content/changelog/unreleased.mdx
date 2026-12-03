@@ -4,6 +4,7 @@ title: "Unreleased"
 
 ## Breaking changes
 
+- `print` is removed from the public exports. Use `console.log` for application output or `process.stdout.write` to control formatting. `printError` remains available for reporting errors.
 - `complete` moves from `@clo4/cli` to `@clo4/cli/completion`, along with `CompleteOptions`, `Shell`, `Suggester`, `Suggestion`, `SuggestInit` and `Template`. Replace `CLI.complete(...)` with an imported `complete(...)`.
 - `complete` returns `Suggestion` objects, and the `Completion` type is removed. Read `name` instead of `value`; `name` can be an array of aliases.
 - Optional option values must be attached, as in `--color=always` or `-calways`. In `--color always`, `always` is a positional argument or subcommand name. An optional argument that takes one value must be the option's only argument; optional variadic arguments can still follow required arguments.

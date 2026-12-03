@@ -3,10 +3,10 @@ import { getHelp, printUsageError, usage } from "./help.js";
 import { ParseError } from "./errors.js";
 import { host } from "./host.js";
 import { parse } from "./parse.js";
-import { describeThrown, print, printError } from "./util.js";
+import { describeThrown, printError } from "./util.js";
 import type { ParseResult } from "./parse.js";
 
-export { print, printError };
+export { printError };
 
 /** How {@link run} reads the command line and reports the exit code. */
 export interface RunOptions {

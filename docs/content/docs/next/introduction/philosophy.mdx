@@ -44,7 +44,7 @@ const help: CLI.Option = {
   description: "Print a help message",
   isPersistent: true,
   action({ help }) {
-    CLI.print(help().trimEnd());
+    console.log(help().trimEnd());
   },
 };
 ```
@@ -56,7 +56,7 @@ const version: CLI.Option = {
   name: ["-V", "--version"],
   description: "Print the version",
   action() {
-    CLI.print("1.4.0");
+    console.log("1.4.0");
   },
 };
 ```
@@ -67,7 +67,7 @@ Since the built-ins are objects, you can copy and change them like any other. Th
 const helpCommand = { ...CLI.helpCommand, hidden: true };
 ```
 
-The built-ins use the same fields and helpers available to your commands. The completion command's optional `shell` argument uses `choice` to list the supported shells.
+The built-ins use the same fields available to your commands. The completion command's optional `shell` argument uses `choice` to list the supported shells.
 
 ### A spec is just data
 

@@ -18,7 +18,6 @@ test("public API stays minimal and namespace-friendly", () => {
     "many",
     "number",
     "optional",
-    "print",
     "printError",
     "run",
     "sepBy",

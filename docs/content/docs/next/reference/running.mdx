@@ -1,6 +1,6 @@
 ---
 title: Running
-description: Parse a command line, run its action, and print.
+description: Parse a command line, run its action, and report errors.
 ---
 
 [`run`](#run) is the whole runtime of a CLI: it reads the command line against the spec, runs the selected action with what it read, and resolves to the exit code. [Actions](../concepts/actions.mdx) covers errors and exit codes with examples.
@@ -92,10 +92,6 @@ Every value of the option, in order, including every use of a repeatable option.
 The number of uses of a repeatable option. A use with several values still counts 1. A nonrepeatable option counts 1 once supplied, even if it appears several times. An option that wasn't used counts 0, whatever its defaults. To count values, use `all(name).length`.
 
 Outside a spec, say what a value is when reading it: `options.get<number>("--port")`. A function that takes `OptionArgs<unknown>` accepts the options of any action.
-
-## `print(...values)` [#print]
-
-Print the values to stdout, separated by spaces, then a line break. It writes to the file descriptor directly, without the stream that the first `console.log` of a process builds, which takes 1–3 ms.
 
 ## `printError(...values)` [#printerror]
 
