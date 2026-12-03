@@ -25,6 +25,7 @@ test("public API stays minimal and namespace-friendly", () => {
     "spec",
     "text",
     "uint",
+    "version",
   ]);
   expect(Object.keys(CLI.default).sort()).toEqual(
     Object.keys(CLI)
@@ -35,6 +36,7 @@ test("public API stays minimal and namespace-friendly", () => {
   expect(typeof CLI.help).toBe("object");
   expect(typeof CLI.helpCommand).toBe("object");
   expect(typeof CLI.completion).toBe("object");
+  expect(typeof CLI.version).toBe("object");
 });
 
 test("the testing entrypoint exports test and testSpec", () => {

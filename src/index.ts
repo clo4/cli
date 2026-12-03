@@ -1,5 +1,5 @@
 /**
- * Build a CLI with `spec`, `run`, `help` and `completion`.
+ * Build a CLI with `spec`, `run`, `help`, `version` and `completion`.
  * Every CLI should include `help` in its root options and `completion` in its
  * root subcommands. `help` is inherited by every descendant command.
  * Use `console.log` or `process.stdout.write` for application output.
@@ -38,6 +38,7 @@ export { choice, number } from "./schemas.js";
 export type { Parser, Part } from "./schemas.js";
 export type { RunOptions } from "./run.js";
 export { command, spec } from "./spec.js";
+export { version } from "./version.js";
 
 import { int, many, optional, sepBy, seq, text, uint } from "./combinators.js";
 import { completion } from "./completion.js";
@@ -45,6 +46,7 @@ import { help, helpCommand } from "./help.js";
 import { printError, run } from "./run.js";
 import { choice, number } from "./schemas.js";
 import { command, spec } from "./spec.js";
+import { version } from "./version.js";
 
 export default {
   choice,
@@ -63,4 +65,5 @@ export default {
   spec,
   text,
   uint,
+  version,
 };
