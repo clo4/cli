@@ -14,7 +14,8 @@ import { classify, directivesAt, findOption, inPlaceOf, optionsAt, read, stubKey
 import type { Directives, Entry } from "./parse.js";
 import { formsOf, writeForm } from "./forms.js";
 import type { OptionForm } from "./forms.js";
-import { optionToString, shownDescription } from "./help.js";
+import { optionToString, shownDescription, shownVersion } from "./help.js";
+import { version } from "./version.js";
 import { describeParser } from "./description.js";
 import { describeRange } from "./schemas.js";
 import { apply, Rejected } from "./values.js";
@@ -968,6 +969,48 @@ ${failures.map(([, line]) => " * " + line).join("\n")}
             ...path,
           )} has at least one argument and subcommand, but matches subcommands based on unique prefixes. To fix this, use \`parserDirectives: { subcommandsMatchUniquePrefix: false }\``,
         );
+      }
+    },
+  },
+  {
+    /*
+     * A version goes into an environment variable for completion, which
+     * can't hold a NUL, and one with no text prints an empty line.
+     */
+    sentence: "Versions have text and no NUL characters",
+    name: "assertVersionsArePrintable",
+    check(walk) {
+      for (const { command, path } of walk.commands) {
+        if (command.version === undefined) {
+          continue;
+        }
+        assert(
+          shownVersion(command.version).trim() !== "",
+          `${describeCommand(path)} has a \`version\` with no text. Give it one, or leave \`version\` out.`,
+        );
+        assert(
+          !command.version.includes("\0"),
+          `${describeCommand(path)} has a NUL character in its \`version\`. Remove it.`,
+        );
+      }
+    },
+  },
+  {
+    /*
+     * The version option prints the version of the command that lists it, so
+     * that command needs one. A copy with other names has the same action.
+     */
+    sentence: "Every command that lists the version option has a version",
+    name: "assertVersionOptionsHaveVersions",
+    check(walk) {
+      for (const { command, path } of walk.commands) {
+        const options = makeArray(command.options);
+        for (let index = 0; index < options.length; index++) {
+          assert(
+            options[index].action !== version.action || command.version !== undefined,
+            `${describeOption(path, index)} prints the version, but ${namedArrayToString(...path)} has no \`version\`. Set one, or remove the option.`,
+          );
+        }
       }
     },
   },

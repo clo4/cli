@@ -5,6 +5,7 @@ import { help, helpCommand } from "../src/help.js";
 import type { Option, Spec, Subcommand } from "../src/types.js";
 import { parse } from "../src/parse.js";
 import * as Testing from "../src/testing.js";
+import { version } from "../src/version.js";
 import { runSpecCheck } from "./helpers.js";
 
 test("testing: run testSpec on helpCommand", async () => {
@@ -604,6 +605,8 @@ test("testing: testSpec runs all default steps with sentence names", async () =>
     "Common options are not defined on every subcommand",
     "References to other options by name are valid",
     "Commands with `subcommandsMatchUniquePrefix` don't have arguments and subcommands",
+    "Versions have text and no NUL characters",
+    "Every command that lists the version option has a version",
     "The root has a --help option",
     "The root has a completion subcommand",
   ]);
@@ -632,6 +635,8 @@ test("testing: testSpec supports function-style step names", async () => {
     "assertCommonOptionsArePersistent",
     "assertOptionNameReferencesExist",
     "assertPrefixMatchCommandsHaveNoArguments",
+    "assertVersionsArePrintable",
+    "assertVersionOptionsHaveVersions",
     "assertRootHasHelpOption",
     "assertRootHasCompletionCommand",
   ]);
@@ -932,4 +937,57 @@ test("testing: a persistent option listed again by a command that inherits it is
   await expect(runSpecCheck("assertPersistentOptionNamesAreNotReused", spec)).rejects.toThrow(
     "Option `cli a --verbose` (index 0) is a persistent option that `cli a` already has from above, `cli --verbose`. Remove it from `cli a`.",
   );
+});
+
+test("testing: assertVersionsArePrintable", async () => {
+  await runSpecCheck("assertVersionsArePrintable", { name: "test" });
+  await runSpecCheck("assertVersionsArePrintable", { name: "test", version: "\n  test 1.0.0\n  node 26\n" });
+  await expect(runSpecCheck("assertVersionsArePrintable", { name: "test", version: "" })).rejects.toThrow(
+    "Command `test` has a `version` with no text.",
+  );
+  await expect(
+    runSpecCheck("assertVersionsArePrintable", {
+      name: "test",
+      subcommands: [{ name: "sub", version: "\n  \n" }],
+    }),
+  ).rejects.toThrow("Subcommand `test sub` (index 0) has a `version` with no text.");
+  await expect(runSpecCheck("assertVersionsArePrintable", { name: "test", version: "1\0" })).rejects.toThrow(
+    "Command `test` has a NUL character in its `version`.",
+  );
+});
+
+test("testing: assertVersionOptionsHaveVersions", async () => {
+  await runSpecCheck("assertVersionOptionsHaveVersions", {
+    name: "test",
+    version: "1.0.0",
+    options: [version],
+  });
+  await expect(
+    runSpecCheck("assertVersionOptionsHaveVersions", { name: "test", options: [version] }),
+  ).rejects.toThrow("Option `test -v|--version` (index 0) prints the version, but `test` has no `version`.");
+  // A copy with other names is the same option.
+  await expect(
+    runSpecCheck("assertVersionOptionsHaveVersions", {
+      name: "test",
+      version: "1.0.0",
+      subcommands: [{ name: "sub", options: [help, { ...version, name: "--version" }] }],
+    }),
+  ).rejects.toThrow(
+    "Option `test sub --version` (index 1) prints the version, but `test sub` has no `version`.",
+  );
+  // A loaded command's version is its own.
+  await runSpecCheck("assertVersionOptionsHaveVersions", {
+    name: "test",
+    subcommands: [
+      { name: "plugin", loadSpec: () => ({ name: "plugin", version: "0.3.0", options: [version] }) },
+    ],
+  });
+  await expect(
+    runSpecCheck("assertLoadedCommandsMatch", {
+      name: "test",
+      subcommands: [
+        { name: "plugin", version: "0.3.0", loadSpec: () => ({ name: "plugin", options: [version] }) },
+      ],
+    }),
+  ).rejects.toThrow("has a `loadSpec` and sets `version`");
 });
