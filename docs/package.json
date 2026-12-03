@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build && cp _redirects dist/_redirects",
+    "build": "astro build && cp _redirects dist/_redirects && node scripts/check-llms.mjs",
     "preview": "astro preview",
     "check": "node scripts/check-exports.mjs && astro sync && tsc --noEmit",
     "release": "node scripts/release-docs.mjs",

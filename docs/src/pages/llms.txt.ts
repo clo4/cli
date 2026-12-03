@@ -1,4 +1,7 @@
 import type { APIRoute } from "astro";
-import { docsLlms } from "@/lib/source";
+import { llmsFor } from "@/lib/source";
 
-export const GET: APIRoute = () => new Response(docsLlms.index());
+export const GET: APIRoute = () =>
+  new Response(llmsFor().index(), {
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+  });

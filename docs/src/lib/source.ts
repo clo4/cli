@@ -12,12 +12,49 @@ export const source = loader({
 });
 
 export const docsLlms = llms(source, {
-  renderPage: async (page) => `# ${page.data.title} (${page.url})
-
-${await page.data.getText("processed")}`,
+  renderUrl: (node) => `https://clo4.net${node.url === `${base}/docs` ? `${node.url}/index` : node.url}.md`,
+  renderPage: async (page) => {
+    const directory = [
+      "https://clo4.net" + versionById(page.slugs[0])!.path,
+      ...page.slugs.slice(1, -1),
+      "",
+    ].join("/");
+    const markdown = (await page.data.getText("processed")).replace(
+      /\]\(([^\s)]+\.mdx(?:#[^\s)]*)?)\)/g,
+      (match, target: string) => {
+        if (!target.startsWith(".")) {
+          return match;
+        }
+        return `](${new URL(target.replace(/\.mdx(?=#|$)/, ".md"), directory).href})`;
+      },
+    );
+    return `# ${page.data.title} (${page.url})\n\n${markdown}`;
+  },
 });
 
 export type Page = ReturnType<typeof source.getPages>[number];
+
+/** An index and full document for one version, never a mixture of releases. */
+export function llmsFor(version: Version = latest) {
+  const folder = source
+    .getPageTree()
+    .children.find(
+      (node): node is PageTree.Folder => node.type === "folder" && node.$ref?.folder === version.id,
+    );
+  if (!folder) {
+    throw new Error(`Missing documentation tree for ${version.id}`);
+  }
+  const heading = `# @clo4/cli ${version.release ?? version.id} documentation`;
+  return {
+    index: () => `${heading}\n\n${docsLlms.indexNode(folder)}`,
+    async full() {
+      const pages = source.getPages().filter((page) => page.slugs[0] === version.id);
+      const introduction = source.getPage([version.id]);
+      const ordered = introduction ? [introduction, ...pages.filter((page) => page !== introduction)] : pages;
+      return `${heading}\n\n${(await Promise.all(ordered.map((page) => docsLlms.page(page)))).join("\n\n")}`;
+    },
+  };
+}
 
 export function versionOf(page: Page): Version {
   return versionById(page.slugs[0])!;
