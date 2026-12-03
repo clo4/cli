@@ -1,0 +1,185 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`protocol: what crosses between the scripts and the callback changes only with a new protocol 1`] = `
+{
+  "callbacks": {
+    "bash": "function __forge_completion_bash_callback {
+  _cli_lines=''
+  command -v -- "$_cli_bin" >/dev/null 2>&1 || return
+  local -a flags=( --shell bash --gate-options --raw )
+  [[ $1 == values ]] && flags+=( --values-only )
+  local -i code
+  _cli_lines=$(SHELL_COMPLETION_GENERATOR=bash SHELL_COMPLETION_PROTOCOL=1 SHELL_COMPLETION_CLI_VERSION='1.0.0' command "$_cli_bin" completion complete "\${flags[@]}" -- "\${_cli_before[@]}" "$_cli_word" 2>/dev/null)
+  code=$?
+  if (( code == 3 )); then
+    _cli_message=$_cli_lines
+    _cli_lines=''
+  elif (( code == 4 )); then
+    if [[ $_cli_lines == *$'\\n'* ]]; then _cli_lines=\${_cli_lines#*$'\\n'}; else _cli_lines=''; fi
+  fi
+}
+",
+    "fish": "function __forge_completion_fish_callback
+  set -l bin "$__forge_completion_fish_tokens[1]"
+  command -q -- "$bin"; or test -x "$bin"; or return
+  set -l flags --shell fish --gate-options
+  if test "$argv[1]" = values
+    set -a flags --values-only
+  end
+  set -lx SHELL_COMPLETION_GENERATOR fish
+  set -lx SHELL_COMPLETION_PROTOCOL 1
+  set -lx SHELL_COMPLETION_CLI_VERSION '1.0.0'
+  set -l lines (command "$bin" completion complete $flags -- $__forge_completion_fish_tokens[2..-1] "$__forge_completion_fish_word" 2>/dev/null)
+  switch $status
+    case 3
+      if test -n "$lines[1]"
+        printf '\\n%s\\n' "$lines[1]" >&2
+        commandline -f repaint
+      end
+      return
+    case 4
+      set -e lines[1]
+  end
+  if test (count $lines) -gt 0
+    printf '%s\\n' $lines
+  end
+end
+",
+    "nushell": "def __forge_completion_nushell_callback [bin: string, before: list<string>, word: string, values: bool] {
+  if (which $bin | is-empty) { return [] }
+  let flags = if $values { [--shell nushell --gate-options --raw --values-only] } else { [--shell nushell --gate-options --raw] }
+  let variables = {SHELL_COMPLETION_GENERATOR: nushell, SHELL_COMPLETION_PROTOCOL: '1', SHELL_COMPLETION_CLI_VERSION: '1.0.0'}
+  let output = (with-env $variables { ^$bin completion complete ...$flags -- ...$before $word | complete })
+  let lines = ($output.stdout | lines)
+  let outdated = $output.exit_code in [3 4] and ($lines | is-not-empty)
+  let note = if $outdated { [{value: '', description: $lines.0, incomplete: true, note: true}] } else { [] }
+  let lines = if $output.exit_code == 3 { [] } else if $outdated { $lines | skip 1 } else { $lines }
+  $note ++ ($lines | each {|line|
+    let fields = ($line | split row (char tab))
+    if ($fields | length) == 3 { {value: $fields.0, description: $fields.1, incomplete: ($fields.2 == '1')} }
+  } | compact)
+}
+",
+    "powershell": "  function __callback($values) {
+    if (-not (Get-Command $bin -ErrorAction SilentlyContinue)) { return }
+    $arguments=@('completion','complete','--shell','powershell','--gate-options','--raw')
+    if ($values) { $arguments+='--values-only' }
+    if ($word.Length -eq 0) { $arguments+='--empty-word' }
+    $arguments+='--'; $arguments+=@($before)
+    if ($word.Length) { $arguments+=$word }
+    $generator=$env:SHELL_COMPLETION_GENERATOR; $protocol=$env:SHELL_COMPLETION_PROTOCOL; $version=$env:SHELL_COMPLETION_CLI_VERSION
+    try {
+      $env:SHELL_COMPLETION_GENERATOR='powershell'; $env:SHELL_COMPLETION_PROTOCOL='1'; $env:SHELL_COMPLETION_CLI_VERSION='1.0.0'
+      $lines=@(& $bin @arguments 2>$null); $code=$LASTEXITCODE
+    }
+    finally { $env:SHELL_COMPLETION_GENERATOR=$generator; $env:SHELL_COMPLETION_PROTOCOL=$protocol; $env:SHELL_COMPLETION_CLI_VERSION=$version }
+    # A CLI that says this script is out of date gives a message first, as a
+    # note for the completer to show beside the completions, which still
+    # follow unless it's for another protocol.
+    if (($code -eq 3 -or $code -eq 4) -and $lines.Count) {
+      $s.results.Add(@{value=''; description=$lines[0]; incomplete=$true; note=$true})
+      $lines=if ($code -eq 3) { @() } else { @($lines | Select-Object -Skip 1) }
+    }
+    foreach ($line in $lines) {
+      $parts=$line -split "\\x09",3
+      if ($parts.Count -eq 3) { __value $parts[0] $parts[1] ($parts[2] -ceq '1') }
+    }
+  }
+",
+    "zsh": "function __forge_completion_zsh_callback {
+  reply=()
+  command -v -- "$_cli_bin" >/dev/null 2>&1 || return
+  local -x SHELL_COMPLETION_GENERATOR=zsh SHELL_COMPLETION_PROTOCOL=1
+  local -x SHELL_COMPLETION_CLI_VERSION='1.0.0'
+  local -a flags=( --shell zsh )
+  [[ $1 == values ]] && flags+=( --values-only )
+  local output
+  output=$(command "$_cli_bin" completion complete "\${flags[@]}" -- "\${_cli_before[@]}" "$_cli_word" 2>/dev/null)
+  local -i code=$?
+  reply=( "\${(@f)output}" )
+  if (( code == 3 || code == 4 )); then
+    [[ -n $reply[1] ]] && _message -r "$reply[1]"
+    if (( code == 3 )); then
+      reply=()
+    else
+      reply[1]=()
+    fi
+  fi
+}
+",
+  },
+  "exitCodes": {
+    "outdated": 3,
+    "versionMismatch": 4,
+  },
+  "flags": [
+    "--shell",
+    "--gate-options",
+    "--values-only",
+    "--raw",
+    "--empty-word",
+  ],
+  "formats": {
+    "bash": [
+      "plain ",
+      "alias",
+      "other",
+      "it\\'s:\\ \\$quoted ",
+    ],
+    "bash --raw": [
+      "plain	A description	0",
+      "alias	Two lines	1",
+      "other	Two lines	1",
+      "it's: $quoted		0",
+    ],
+    "fish": [
+      "plain	A description",
+      "alias	Two lines",
+      "other	Two lines",
+      "it's: $quoted",
+    ],
+    "fish --raw": [
+      "plain	A description	0",
+      "alias	Two lines	1",
+      "other	Two lines	1",
+      "it's: $quoted		0",
+    ],
+    "nushell": [
+      "plain	A description",
+      "alias	Two lines",
+      "other	Two lines",
+      ""it's: $quoted"",
+    ],
+    "nushell --raw": [
+      "plain	A description	0",
+      "alias	Two lines	1",
+      "other	Two lines	1",
+      "it's: $quoted		0",
+    ],
+    "powershell": [
+      "plain	plain	A description",
+      "alias	alias	Two lines",
+      "other	other	Two lines",
+      "'it''s: $quoted'	it's: $quoted	it's: $quoted",
+    ],
+    "powershell --raw": [
+      "plain	A description	0",
+      "alias	Two lines	1",
+      "other	Two lines	1",
+      "it's: $quoted		0",
+    ],
+    "zsh": [
+      "plain:A description",
+      "alias:Two lines	",
+      "other:Two lines	",
+      "it's\\: $quoted",
+    ],
+    "zsh --raw": [
+      "plain	A description	0",
+      "alias	Two lines	1",
+      "other	Two lines	1",
+      "it's: $quoted		0",
+    ],
+  },
+}
+`;

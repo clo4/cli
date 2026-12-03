@@ -1,7 +1,22 @@
+import { createHash } from "node:crypto";
+
 import { afterEach, expect, test } from "vitest";
 
 import { completion } from "../src/completion.js";
-import { completionProtocol, outdatedExitCode, versionMismatchExitCode } from "../src/completion/shell.js";
+import { bashScript } from "../src/completion/bash.js";
+import { fishScript } from "../src/completion/fish.js";
+import { formatCandidates } from "../src/completion/format.js";
+import { nushellScript } from "../src/completion/nushell.js";
+import { powershellScript } from "../src/completion/powershell.js";
+import { completeCommand } from "../src/completion/runtime.js";
+import {
+  completionName,
+  completionProtocol,
+  outdatedExitCode,
+  versionMismatchExitCode,
+} from "../src/completion/shell.js";
+import type { Shell, Suggestion } from "../src/completion/types.js";
+import { zshScript } from "../src/completion/zsh.js";
 import { help } from "../src/help.js";
 import { testSpec } from "../src/testing.js";
 import type { Spec } from "../src/types.js";
@@ -107,4 +122,66 @@ test("protocol: the spec checks pass whichever callback the completion command l
     environment({ SHELL_COMPLETION_PROTOCOL: protocol });
     await expect(testSpec(spec)()).resolves.toBeUndefined();
   }
+});
+
+/**
+ * The hash of what crosses between the scripts and the callback, for each
+ * protocol: see `surface` below.
+ */
+const surfaces: Record<number, string> = {
+  1: "94bd5d172a52fce9",
+};
+
+test("protocol: what crosses between the scripts and the callback changes only with a new protocol", () => {
+  const spec: Spec = { name: "forge", version: "1.0.0", subcommands: [completion] };
+  const scripts = {
+    bash: bashScript,
+    zsh: zshScript,
+    fish: fishScript,
+    powershell: powershellScript,
+    nushell: nushellScript,
+  };
+  // Each script's callback function: the flags and environment it gives the
+  // callback, and how it reads the exit code and the first line.
+  const ends = {
+    bash: (prefix: string) => [`function ${prefix}_callback {`, "\n}\n"],
+    zsh: (prefix: string) => [`function ${prefix}_callback {`, "\n}\n"],
+    fish: (prefix: string) => [`function ${prefix}_callback`, "\nend\n"],
+    powershell: () => ["  function __callback($values) {", "\n  }\n"],
+    nushell: (prefix: string) => [`def ${prefix}_callback [`, "\n}\n"],
+  };
+  const callbacks: Record<string, string> = {};
+  for (const shell of Object.keys(scripts) as Shell[]) {
+    const script = scripts[shell](spec);
+    const [start, end] = ends[shell](completionName(spec.name, shell));
+    const from = script.indexOf(start);
+    expect(from, shell).toBeGreaterThanOrEqual(0);
+    callbacks[shell] = script.slice(from, script.indexOf(end, from) + end.length);
+  }
+  // The lines the callback gives back for each shell.
+  const suggestions: Suggestion[] = [
+    { name: "plain", description: "A description" },
+    { name: ["alias", "other"], description: "Two\nlines", incomplete: true },
+    { name: "it's: $quoted", description: "" },
+  ];
+  const formats: Record<string, string[]> = {};
+  for (const shell of Object.keys(scripts) as Shell[]) {
+    formats[shell] = formatCandidates(suggestions, shell, "");
+    formats[`${shell} --raw`] = formatCandidates(suggestions, shell, "", true);
+  }
+  const surface = {
+    callbacks,
+    formats,
+    flags: (completeCommand.options ?? []).map((option) => option.name),
+    exitCodes: { outdated: outdatedExitCode, versionMismatch: versionMismatchExitCode },
+  };
+  expect(surface).toMatchSnapshot();
+  // A saved script keeps the protocol it was generated with, so a change to
+  // any of this is a new protocol. Bump `completionProtocol` in
+  // src/completion/shell.ts and give the new protocol this hash.
+  const hash = createHash("sha256").update(JSON.stringify(surface)).digest("hex").slice(0, 16);
+  expect(
+    hash,
+    `The callback protocol changed. Bump completionProtocol, and add ${completionProtocol + 1}: "<hash>" to \`surfaces\`.`,
+  ).toBe(surfaces[completionProtocol]);
 });
