@@ -6,8 +6,7 @@ import { complete, completeArgument } from "./complete.js";
 import { print } from "../util.js";
 import { formatCandidates } from "./format.js";
 import { host } from "../host.js";
-import { shownVersion } from "../help.js";
-import { completionProtocol, outdatedExitCode, versionMismatchExitCode } from "./shell.js";
+import { completionProtocol, outdatedExitCode, scriptVersion, versionMismatchExitCode } from "./shell.js";
 
 /**
  * What a script that's out of date shows. It doesn't say whether it was saved
@@ -17,12 +16,6 @@ import { completionProtocol, outdatedExitCode, versionMismatchExitCode } from ".
 function outdatedMessage(name: string): string {
   const shell = host.env("SHELL_COMPLETION_GENERATOR") || "<shell>";
   return `The completion script for ${name} is out of date. Load the output of \`${name} completion ${shell}\` again.`;
-}
-
-/** The root's version the way a script has it: shown, or "" for none. */
-function versionOf(path: ActionInit["path"]): string {
-  const version = path[0].version;
-  return version === undefined ? "" : shownVersion(version);
 }
 
 async function completeAction({ path, args, options }: ActionInit): Promise<number> {
@@ -43,7 +36,7 @@ async function completeAction({ path, args, options }: ActionInit): Promise<numb
     options.has("--values-only") || options.has("--raw"),
   );
   // A variable set to "" is no variable at all in PowerShell, so "" means no version.
-  const stale = (host.env("SHELL_COMPLETION_CLI_VERSION") ?? "") !== versionOf(path);
+  const stale = (host.env("SHELL_COMPLETION_CLI_VERSION") ?? "") !== scriptVersion(path[0]);
   if (stale) {
     lines.unshift(outdatedMessage(path[0].name));
   }

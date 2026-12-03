@@ -9,7 +9,13 @@ import type { Spec, Subcommand } from "../types.js";
 import { compileCompletionSpec } from "./native.js";
 import { print } from "../util.js";
 
-import { completionName } from "./shell.js";
+import {
+  completionName,
+  completionProtocol,
+  outdatedExitCode,
+  scriptVersion,
+  versionMismatchExitCode,
+} from "./shell.js";
 
 function quote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
@@ -29,7 +35,14 @@ export function zshScript(spec: Spec): string {
   return [
     `#compdef ${spec.name.replace(/[\r\n]/g, " ")}`,
     `# Native Zsh completions. Load fresh output during shell startup.`,
-    runtime.replaceAll("@P@", prefix).replaceAll("@{", "${").replace("@DATA@", data.join("\n")),
+    runtime
+      .replaceAll("@P@", prefix)
+      .replaceAll("@{", "${")
+      .replace("@PROTOCOL@", String(completionProtocol))
+      .replace("@VERSION@", quote(scriptVersion(spec)))
+      .replaceAll("@OUTDATED@", String(outdatedExitCode))
+      .replaceAll("@MISMATCH@", String(versionMismatchExitCode))
+      .replace("@DATA@", data.join("\n")),
     `if (( \${+compstate} )); then`,
     `  ${prefix}_complete "$@"`,
     `else`,
@@ -389,12 +402,27 @@ function @P@_value {
   @P@_add "$@"
 }
 
+# Sets reply to the lines the CLI gives. A CLI that says this script is out of
+# date gives a message first, shown above the completions.
 function @P@_callback {
+  reply=()
   command -v -- "$_cli_bin" >/dev/null 2>&1 || return
-  local -x SHELL_COMPLETION_GENERATOR=zsh
+  local -x SHELL_COMPLETION_GENERATOR=zsh SHELL_COMPLETION_PROTOCOL=@PROTOCOL@
+  local -x SHELL_COMPLETION_CLI_VERSION=@VERSION@
   local -a flags=( --shell zsh )
   [[ $1 == values ]] && flags+=( --values-only )
-  command "$_cli_bin" completion complete "@{flags[@]}" -- "@{_cli_before[@]}" "$_cli_word" 2>/dev/null
+  local output
+  output=$(command "$_cli_bin" completion complete "@{flags[@]}" -- "@{_cli_before[@]}" "$_cli_word" 2>/dev/null)
+  local -i code=$?
+  reply=( "@{(@f)output}" )
+  if (( code == @OUTDATED@ || code == @MISMATCH@ )); then
+    [[ -n $reply[1] ]] && _message -r "$reply[1]"
+    if (( code == @OUTDATED@ )); then
+      reply=()
+    else
+      reply[1]=()
+    fi
+  fi
 }
 
 function @P@_values {
@@ -403,7 +431,8 @@ function @P@_values {
   local line name desc open
   @P@_get a $_cli_arg callback
   if (( reply[1] )); then
-    lines=( "@{(@f)"$(@P@_callback values)"}" )
+    @P@_callback values
+    lines=( "@{reply[@]}" )
     for line in "@{lines[@]}"; do
       [[ $line == *$'\t'*$'\t'* ]] || continue
       name=@{line%%$'\t'*}
@@ -547,7 +576,8 @@ function @P@_complete {
 @DATA@
   @P@_state
   if (( _cli_fallback )); then
-    local -a lines=( "@{(@f)"$(@P@_callback all)"}" )
+    @P@_callback all
+    local -a lines=( "@{reply[@]}" )
     local line
     for line in "@{lines[@]}"; do
       if [[ $line == *$'\t' ]]; then

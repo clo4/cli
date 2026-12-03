@@ -22,7 +22,9 @@ const hasZsh = spawnSync("zsh", ["--version"], { stdio: "ignore" }).status === 0
 const zsh = test.skipIf(!hasZsh || process.platform === "win32");
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const dir = mkdtempSync(join(tmpdir(), "cli-native-zsh-"));
-const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
+// Without the protocol the tests set, so the scripts have to set it themselves.
+const { SHELL_COMPLETION_PROTOCOL: _, ...inherited } = process.env;
+const env = { ...inherited, PATH: `${dir}:${process.env.PATH}` };
 let serial = 0;
 
 beforeAll(async () => {
@@ -38,6 +40,7 @@ type Input = readonly [before: readonly string[], word: string];
 function candidates(script: string, name: string, inputs: readonly Input[]): string[][] {
   const source = [
     "compdef() { __test_complete=$1; }",
+    '_message() { print -r -- "MESSAGE $*"; }',
     '_describe() { local array=$4 line; for line in "${(@P)array}"; do print -r -- "$line"; done; array=$6; for line in "${(@P)array}"; do print -r -- "$line"$\'\\t\'; done; }',
     script,
     ...inputs.flatMap(([before, word]) => [
@@ -454,6 +457,33 @@ run({name:${JSON.stringify(name)},options:[{name:'--tag',isPersistent:true,args:
     { word: "", args: [], separator: -1, path: [name, "deploy"], tag: "two words", shell: "zsh" },
     { word: "d", args: ["first value"], separator: 0, path: [name, "deploy"], tag: "custom", shell: "zsh" },
   ]);
+});
+
+zsh("a script that's out of date shows the CLI's message", () => {
+  const name = "native-outdated";
+  const app = join(dir, "outdated-app.mjs");
+  const index = pathToFileURL(join(dir, "dist", "index.js")).href;
+  writeFileSync(
+    app,
+    `import {run,completion} from ${JSON.stringify(index)};
+run({name:${JSON.stringify(name)},version:process.env.APP_VERSION??'1.0.0\\nnode',subcommands:[completion,{name:'deploy',args:{suggest:()=>['dynamic']}}]});`,
+  );
+  writeFileSync(join(dir, name), `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(app)} "$@"\n`, {
+    mode: 0o755,
+  });
+  const generate = (version?: string) =>
+    execFileSync(join(dir, name), ["completion", "zsh"], {
+      encoding: "utf8",
+      env: { ...env, ...(version === undefined ? {} : { APP_VERSION: version }) },
+    });
+  const current = generate();
+  const message = `MESSAGE -r The completion script for ${name} is out of date. Load the output of \`${name} completion zsh\` again.`;
+  const inputs: Input[] = [[["deploy"], ""]];
+  expect(candidates(current, name, inputs)).toEqual([["dynamic"]]);
+  expect(candidates(generate("0.9.0"), name, inputs)).toEqual([[message, "dynamic"]]);
+  const otherProtocol = current.replace("SHELL_COMPLETION_PROTOCOL=1", "SHELL_COMPLETION_PROTOCOL=0");
+  expect(otherProtocol).not.toBe(current);
+  expect(candidates(otherProtocol, name, inputs)).toEqual([[message]]);
 });
 
 zsh("bundled parsers complete statically and larger grammars still call the runtime", () => {

@@ -1,4 +1,7 @@
 /** Small shared helpers for shell generation and callback formatting. */
+import type { Spec } from "../types.js";
+import { shownVersion } from "../help.js";
+
 export function completionName(name: string, shell: string): string {
   const encoded = Array.from(name, (char) =>
     /^[A-Za-z0-9]$/.test(char) ? char : `_${char.codePointAt(0)!.toString(16)}_`,
@@ -59,3 +62,8 @@ export const outdatedExitCode = 3;
  * completions follow as usual. Part of protocol 1.
  */
 export const versionMismatchExitCode = 4;
+
+/** The root's version as a script gives it in `SHELL_COMPLETION_CLI_VERSION`: shown, or "" for none. */
+export function scriptVersion(spec: Spec): string {
+  return spec.version === undefined ? "" : shownVersion(spec.version);
+}
