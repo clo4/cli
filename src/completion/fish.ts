@@ -12,7 +12,13 @@ import type { Spec, Subcommand } from "../types.js";
 import { compileCompletionSpec, description, printable } from "./native.js";
 import { asArray, print } from "../util.js";
 
-import { completionName } from "./shell.js";
+import {
+  completionName,
+  completionProtocol,
+  outdatedExitCode,
+  scriptVersion,
+  versionMismatchExitCode,
+} from "./shell.js";
 
 /** Single-quote for Fish, including a second quoting pass for complete -a. */
 function quote(value: string): string {
@@ -62,7 +68,12 @@ export function fishScript(spec: Spec): string {
     `# Native Fish completions for ${spec.name.replace(/[\r\n]/g, " ")}. Load fresh output during shell startup.`,
     `complete -c ${quote(spec.name)} -e`,
     ...data,
-    runtime.replaceAll("@P@", prefix),
+    runtime
+      .replaceAll("@P@", prefix)
+      .replace("@PROTOCOL@", String(completionProtocol))
+      .replace("@VERSION@", quote(scriptVersion(spec)))
+      .replaceAll("@OUTDATED@", String(outdatedExitCode))
+      .replaceAll("@MISMATCH@", String(versionMismatchExitCode)),
     `complete -c ${quote(spec.name)} -f`,
     ...rules,
     "",
@@ -671,6 +682,10 @@ function @P@_paths
   end
 end
 
+# Prints the lines the CLI gives. A CLI that says this script is out of date
+# gives a message first. For another protocol, it's all there is, so it's
+# printed above the prompt. For another version, the completions still come,
+# and Fish has nowhere to show it beside them.
 function @P@_callback
   set -l bin "$@P@_tokens[1]"
   command -q -- "$bin"; or test -x "$bin"; or return
@@ -679,6 +694,21 @@ function @P@_callback
     set -a flags --values-only
   end
   set -lx SHELL_COMPLETION_GENERATOR fish
-  command "$bin" completion complete $flags -- $@P@_tokens[2..-1] "$@P@_word" 2>/dev/null
+  set -lx SHELL_COMPLETION_PROTOCOL @PROTOCOL@
+  set -lx SHELL_COMPLETION_CLI_VERSION @VERSION@
+  set -l lines (command "$bin" completion complete $flags -- $@P@_tokens[2..-1] "$@P@_word" 2>/dev/null)
+  switch $status
+    case @OUTDATED@
+      if test -n "$lines[1]"
+        printf '\n%s\n' "$lines[1]" >&2
+        commandline -f repaint
+      end
+      return
+    case @MISMATCH@
+      set -e lines[1]
+  end
+  if test (count $lines) -gt 0
+    printf '%s\n' $lines
+  end
 end
 `;

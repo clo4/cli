@@ -19,7 +19,9 @@ const hasFish = spawnSync("fish", ["--version"], { stdio: "ignore" }).status ===
 const fish = test.skipIf(!hasFish || process.platform === "win32");
 const quote = (value: string) => `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
 const dir = mkdtempSync(join(tmpdir(), "cli-native-fish-"));
-const shellEnv = { ...process.env, PATH: `${dir}:${process.env.PATH}`, XDG_CONFIG_HOME: dir };
+// Without the protocol the tests set, so the scripts have to set it themselves.
+const { SHELL_COMPLETION_PROTOCOL: _, ...inherited } = process.env;
+const shellEnv = { ...inherited, PATH: `${dir}:${process.env.PATH}`, XDG_CONFIG_HOME: dir };
 let serial = 0;
 
 beforeAll(async () => {
@@ -458,6 +460,45 @@ fish(
   },
   30_000,
 );
+
+fish("a script that's out of date shows the CLI's message above the prompt", () => {
+  const name = "native-outdated";
+  const app = join(dir, "outdated-app.mjs");
+  const index = pathToFileURL(join(dir, "dist", "index.js")).href;
+  writeFileSync(
+    app,
+    `import {run,completion} from ${JSON.stringify(index)};
+run({name:${JSON.stringify(name)},version:process.env.APP_VERSION??'1.0.0\\nnode',subcommands:[completion,{name:'deploy',args:{suggest:()=>['dynamic']}},{name:'remote',loadSpec:()=>({name:'remote',args:{suggestions:['loaded']}})}]});`,
+  );
+  writeFileSync(join(dir, name), `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(app)} "$@"\n`, {
+    mode: 0o755,
+  });
+  const generate = (version?: string) =>
+    execFileSync(join(dir, name), ["completion", "fish"], {
+      encoding: "utf8",
+      env: { ...shellEnv, ...(version === undefined ? {} : { APP_VERSION: version }) },
+    });
+  /** What Fish completes for each line, and what the script prints besides. */
+  const tab = (script: string) => {
+    const file = join(dir, `outdated-${serial++}.fish`);
+    writeFileSync(file, script);
+    const code = [`source ${quote(file)}`, `complete -C '${name} deploy '`, `complete -C '${name} remote '`];
+    const result = spawnSync("fish", ["--no-config", "-c", code.join("\n")], {
+      cwd: dir,
+      env: shellEnv,
+      encoding: "utf8",
+    });
+    return { completions: result.stdout.split("\n").filter(Boolean), printed: result.stderr };
+  };
+  const message = `The completion script for ${name} is out of date. Load the output of \`${name} completion fish\` again.`;
+  const current = generate();
+  expect(tab(current)).toEqual({ completions: ["dynamic", "loaded"], printed: "" });
+  // Another version still completes, and Fish shows nothing beside it.
+  expect(tab(generate("0.9.0"))).toEqual({ completions: ["dynamic", "loaded"], printed: "" });
+  const otherProtocol = current.replace("SHELL_COMPLETION_PROTOCOL 1", "SHELL_COMPLETION_PROTOCOL 0");
+  expect(otherProtocol).not.toBe(current);
+  expect(tab(otherProtocol)).toEqual({ completions: [], printed: `\n${message}\n`.repeat(2) });
+});
 
 fish("reused specs, partial alias shadowing, and exclusions keep the parser's option identity", async () => {
   const parent = {
