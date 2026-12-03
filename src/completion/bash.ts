@@ -573,7 +573,7 @@ function @P@_structure {
           (( REPLY )) && continue
         fi
         separator='' open=0
-        @P@_get o $id max
+        @P@_get o $id min
         if (( reply[0] != 0 )); then
           @P@_get o $id anySeparator
           if (( reply[0] )); then

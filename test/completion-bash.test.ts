@@ -74,6 +74,27 @@ async function parity(spec: Spec, inputs: readonly Input[]) {
 }
 
 bash.each([false, true])(
+  "options with optional values are offered bare (variadic: %s)",
+  async (isVariadic) => {
+    const spec: Spec = {
+      name: "optional-values",
+      options: [
+        {
+          name: "--items",
+          args: { isOptional: true, isVariadic: isVariadic || undefined, suggestions: ["value"] },
+          requiresSeparator: true,
+        },
+      ],
+    };
+    await parity(spec, [
+      [[], "--"],
+      [["--items"], "v"],
+      [[], "--items=v"],
+    ]);
+  },
+);
+
+bash.each([false, true])(
   "short option values consume the rest of a cluster (optional: %s)",
   async (isOptional) => {
     const spec: Spec = {

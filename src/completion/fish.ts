@@ -504,7 +504,7 @@ end
 function @P@_formname
   set -l name "$argv[2]"
   set -l separator (@P@_get o $argv[1] separator)
-  if test (@P@_get o $argv[1] max) != 0
+  if test (@P@_get o $argv[1] min) != 0
     if test (@P@_get o $argv[1] anySeparator) = 1
       set separator $@P@_separators[1]
       if test (count $separator) = 0
@@ -570,7 +570,7 @@ function @P@_form
     printf '%s\n' "$value"
   end
   set -l separator (@P@_get o $argv[1] separator)
-  if test (@P@_get o $argv[1] max) != 0; and begin; test -n "$separator"; or test (@P@_get o $argv[1] anySeparator) = 1; end
+  if test (@P@_get o $argv[1] min) != 0; and begin; test -n "$separator"; or test (@P@_get o $argv[1] anySeparator) = 1; end
     set -l argnames
     if test $@P@_values = 1; and test $@P@_arg != 0
       set argnames (string replace -r '\t.*$' '' -- (@P@_arglines))

@@ -301,7 +301,7 @@ def @P@_candidates [d: record, words: list<string>] {
           for name in (@P@_get $d o $id names) {
             if (@P@_resolve $d $s $name) != $id or ($s.submode > 0 and (@P@_subcommand $d $s $name $s.submode) > 0) { continue }
             mut separator = ''
-            if (@P@_num $d o $id max) != 0 {
+            if (@P@_num $d o $id min) != 0 {
               if (@P@_num $d o $id anySeparator) == 1 { $separator = ($s.separators | get -o 0 | default '=') } else {
                 $separator = ((@P@_get $d o $id separator).0)
                 if ($separator | is-empty) and $s.nonposix == 0 and $name in ['-' '+'] { continue }

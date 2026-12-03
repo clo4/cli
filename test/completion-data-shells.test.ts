@@ -97,6 +97,26 @@ async function parity(shell: Shell, spec: Spec, inputs: readonly Input[]) {
 for (const shell of shells) {
   const native = test.skipIf(!available[shell]);
   native.each([false, true])(
+    `${shell} options with optional values are offered bare (variadic: %s)`,
+    async (isVariadic) => {
+      const spec: Spec = {
+        name: "optional-values",
+        options: [
+          {
+            name: "--items",
+            args: { isOptional: true, isVariadic: isVariadic || undefined, suggestions: ["value"] },
+            requiresSeparator: true,
+          },
+        ],
+      };
+      await parity(shell, spec, [
+        [[], "--"],
+        [["--items"], "v"],
+        [[], "--items=v"],
+      ]);
+    },
+  );
+  native.each([false, true])(
     `${shell} short option values consume the rest of a cluster (optional: %s)`,
     async (isOptional) => {
       const spec: Spec = {

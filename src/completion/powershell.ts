@@ -267,7 +267,7 @@ function @P@_candidates {
           foreach ($name in (__get o $id names)) {
             if ((__resolve $name) -ne $id -or ($s.submode -and (__subcommand $name $s.submode))) { continue }
             $separator=''
-            if ((__num o $id max) -ne 0) {
+            if ((__num o $id min) -ne 0) {
               if (__num o $id anySeparator) { $separator=if ($s.separators.Count) { $s.separators[0] } else { '=' } }
               else { $separator=(__get o $id separator)[0]; if (-not $separator.Length -and -not $s.nonposix -and ($name -ceq '-' -or $name -ceq '+')) { continue } }
             }
