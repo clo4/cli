@@ -1,4 +1,4 @@
-import { For } from "solid-js";
+import { createMemo, For } from "solid-js";
 import { hintScroll } from "@/lib/scroll-hint";
 
 export interface SourceFile {
@@ -9,6 +9,23 @@ export interface SourceFile {
 
 /** The last part of `path`. */
 export const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+/**
+ * The runs of consecutive `lines`, each as `"<lines before it>:<lines in it>"`.
+ * They're strings so that a run that stays lit keeps its element.
+ */
+export function litRuns(lines: ReadonlySet<number> = new Set()): string[] {
+  const runs: [number, number][] = [];
+  for (const n of [...lines].sort((a, b) => a - b)) {
+    const last = runs.at(-1);
+    if (last && last[0] + last[1] === n - 1) {
+      last[1]++;
+    } else {
+      runs.push([n - 1, 1]);
+    }
+  }
+  return runs.map(([first, count]) => `${first}:${count}`);
+}
 
 /** A scenario's source, a file at a time, with the lines that are lit. Another file with lines lit is marked. */
 export function Code(props: {
@@ -21,7 +38,9 @@ export function Code(props: {
   onHoverLine: (at: { file: string; line: number } | null) => void;
 }) {
   const file = () => props.files.find((f) => f.path === props.shown) ?? props.files[0];
-  const active = () => props.lit.get(file().path) ?? new Set<number>();
+  // Each run of lit lines is lit as one box. Safari can leave a hairline
+  // between the boxes of two lines, as lines start partway into a pixel.
+  const runs = createMemo(() => litRuns(props.lit.get(file().path)));
   return (
     <div class="code" data-kind={props.kind}>
       <div class="files" role="tablist" ref={hintScroll}>
@@ -47,16 +66,13 @@ export function Code(props: {
         onMouseLeave={() => props.onHoverLine(null)}
       >
         <code>
-          <For each={file().code}>
-            {(line, i) => (
-              <span
-                class="line"
-                data-n={i() + 1}
-                data-active={active().has(i() + 1) || undefined}
-                innerHTML={line}
-              />
-            )}
+          <For each={runs()}>
+            {(run) => {
+              const [first, count] = run.split(":");
+              return <span class="lit" style={{ "--first": first, "--count": count }} />;
+            }}
           </For>
+          <For each={file().code}>{(line, i) => <span class="line" data-n={i() + 1} innerHTML={line} />}</For>
         </code>
       </pre>
     </div>

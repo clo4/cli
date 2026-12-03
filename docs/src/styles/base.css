@@ -4,6 +4,10 @@
 html {
   overflow-x: clip;
   scroll-padding-top: calc(var(--header) + 24px);
+  /* Mobile Safari enlarges the text of a block wider than the screen, like
+     code that scrolls sideways. The sizes set here are the ones meant. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 body {
   margin: 0;

@@ -272,15 +272,14 @@
   }
   & code {
     display: block;
+    position: relative;
+    isolation: isolate;
     width: max-content;
     min-width: 100%;
   }
   & .line {
     display: block;
     padding-inline-end: 16px;
-    transition:
-      background-color var(--ease),
-      box-shadow var(--ease);
     &::before {
       content: attr(data-n);
       display: inline-block;
@@ -289,10 +288,22 @@
       text-align: end;
       color: var(--faint);
     }
-    &[data-active] {
-      background: color-mix(in srgb, var(--kind) 7%, transparent);
-      box-shadow: inset 2px 0 0 var(--kind);
-    }
+  }
+  /* A run of lit lines, behind them. */
+  & .lit {
+    position: absolute;
+    z-index: -1;
+    inset-inline: 0;
+    top: calc(var(--first) * 1lh);
+    height: calc(var(--count) * 1lh);
+    /* A border, not an inset shadow: Safari draws one of those as the box
+       less a shifted copy, and the edges of the two leave a hairline. */
+    border-inline-start: 2px solid var(--kind);
+    background: color-mix(in srgb, var(--kind) 7%, transparent);
+    animation: fade-in var(--ease);
+    transition:
+      background-color var(--ease),
+      border-color var(--ease);
   }
 }
 
