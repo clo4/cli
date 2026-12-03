@@ -36,7 +36,7 @@ This is fundamental to the library. The spec is not a special, processed object.
 
 ### Built-ins aren't special
 
-`CLI.help` is an option. `CLI.helpCommand` and `CLI.completion` are subcommands. You put them in your spec like any option or subcommand you write, because that's what they are. Here is the whole of `CLI.help`, written as you could write it:
+`CLI.help` is an option. `CLI.helpCommand` and `CLI.completion` are subcommands. Every CLI should put `CLI.help` in its root options and `CLI.completion` in its root subcommands. `CLI.helpCommand` is optional. You add these objects explicitly, like any option or subcommand you write. The help option can be written with the same fields:
 
 ```ts
 const help: CLI.Option = {
@@ -79,6 +79,7 @@ import * as CLI from "@clo4/cli";
 
 const spec: CLI.Spec = JSON.parse(readFileSync("deploy.json", "utf8"));
 spec.options = [CLI.help];
+spec.subcommands = [CLI.completion];
 spec.action = ({ args, options }) => {
   console.log(args, options.has("--dry-run"));
 };

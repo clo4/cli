@@ -16,7 +16,9 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "demo",
+  subcommands: [CLI.completion],
   options: [
+    CLI.help,
     { name: ["-w", "--watch"], description: "Watch for changes" },
     {
       name: ["-o", "--output"],
@@ -74,7 +76,9 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "demo",
+  subcommands: [CLI.completion],
   options: [
+    CLI.help,
     {
       name: "--port",
       description: "Listen on this port",
@@ -114,7 +118,9 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "demo",
+  subcommands: [CLI.completion],
   options: [
+    CLI.help,
     {
       name: "--inspect",
       description: "Enable the inspector",
@@ -153,7 +159,9 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "demo",
+  subcommands: [CLI.completion],
   options: [
+    CLI.help,
     {
       name: "--tag",
       description: "Add a tag",
@@ -193,7 +201,9 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "demo",
+  subcommands: [CLI.completion],
   options: [
+    CLI.help,
     { name: "--json", description: "Print JSON", exclusiveOn: ["--quiet"] },
     { name: "--quiet", description: "Suppress output" },
     { name: "--sign", description: "Sign the output", dependsOn: ["--output"] },

@@ -518,6 +518,28 @@ type Tree<X, Inherited, S> = {
 /**
  * Define a CLI from a root {@link Spec} and return the same object unchanged.
  *
+ * Every CLI should include `help` in its root options and `completion` in its
+ * root subcommands. `help` is inherited; define it only at the root.
+ * Validate the definition with `testSpec` from `@clo4/cli/testing` in a test.
+ * See `../dist/docs/guides/setting-up-a-project.md` in the installed package.
+ *
+ * @example
+ * ```ts
+ * import * as CLI from "@clo4/cli";
+ *
+ * const definition = CLI.spec({
+ *   name: "demo",
+ *   description: "A small CLI",
+ *   options: [CLI.help],
+ *   subcommands: [CLI.completion],
+ *   action() {
+ *     console.log("Hello");
+ *   },
+ * });
+ *
+ * CLI.run(definition);
+ * ```
+ *
  * Each command's `action` receives `args` and `options` typed from that
  * command, at any depth: the positional arguments as a tuple, and the names
  * of the command's own options and of the persistent options above it.

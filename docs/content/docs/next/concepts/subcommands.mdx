@@ -14,7 +14,9 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "demo",
+  options: [CLI.help],
   subcommands: [
+    CLI.completion,
     {
       name: ["clean", "c"],
       description: "Remove build output",
@@ -43,7 +45,7 @@ CLI.run(spec);
 
 `demo clean` and `demo c` select the same command. `demo remote list` selects the nested `list` command.
 
-A command without an action prints its help. In this example, `demo` lists `clean` and `remote`, and `demo remote` lists `list`.
+A command without an action prints its help. In this example, `demo` lists `completion`, `clean` and `remote`, and `demo remote` lists `list`.
 
 Leave out `args` when a command accepts only subcommands. For example, `demo remote other` reports an unknown command. Running `demo remote` still prints help; a command with an action runs that action when no child is selected. Required arguments and options are checked before either happens.
 
@@ -56,8 +58,9 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "demo",
-  options: [{ name: "--verbose", description: "Print diagnostics", isPersistent: true }],
+  options: [CLI.help, { name: "--verbose", description: "Print diagnostics", isPersistent: true }],
   subcommands: [
+    CLI.completion,
     {
       name: "build",
       action({ options }) {
@@ -88,6 +91,7 @@ import * as CLI from "@clo4/cli";
 const spec = CLI.spec({
   name: "demo",
   options: [
+    CLI.help,
     {
       name: "--format",
       description: "Format the command list",
@@ -95,6 +99,7 @@ const spec = CLI.spec({
     },
   ],
   subcommands: [
+    CLI.completion,
     {
       name: "list",
       options: [{ name: "--format", description: "Format the results", args: { name: "format" } }],

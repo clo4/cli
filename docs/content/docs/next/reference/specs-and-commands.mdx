@@ -18,6 +18,7 @@ Returns `definition` unchanged, typed as a [`Spec`](#spec). It's there for TypeS
 ```ts
 const spec = CLI.spec({
   name: "demo",
+  subcommands: [CLI.completion],
   options: [CLI.help],
   args: { name: "file" },
   action({ args: [file], options }) {

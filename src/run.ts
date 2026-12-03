@@ -22,6 +22,10 @@ export interface RunOptions {
 
 /**
  * Parse a command line, run the selected action and resolve to its exit code.
+ * Every CLI should include `help` in its root options and `completion` in its
+ * root subcommands. Validate the definition with `testSpec` from
+ * `@clo4/cli/testing` in a test before shipping it.
+ *
  * Set `process.exitCode` unless `options.setExitCode` is `false`. Never call
  * `process.exit`.
  *

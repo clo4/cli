@@ -14,6 +14,8 @@ The package is ESM-only. Type inference requires TypeScript 6.0 or later.
 
 ## Example
 
+Every CLI should include `CLI.help` once in its root `options` and `CLI.completion` once in its root `subcommands`. The help option is inherited by every descendant. `CLI.helpCommand` is an optional additional way to access help.
+
 Follow [Set up a CLI project](https://clo4.net/cli/docs/next/guides/setting-up-a-project) for project structure, a spec test, application output and initialization.
 
 Save this as `demo.ts` in a project with `"type": "module"` in `package.json`. Run it with Node.js 24 or later using its [built-in TypeScript support](https://nodejs.org/api/typescript.html#type-stripping).
@@ -87,6 +89,20 @@ Error: Invalid value "many" for --jobs: expected an integer from 1 to 64
 An argument's parser runs before the action. Help shows `--jobs` as `(int from 1 to 64, default: 4)`, and every rejected value is reported together with anything else that's wrong with the command line.
 
 `CLI.run` parses the command line and runs the selected action. `demo build --help` and `demo help build` print help for `build`. Running `demo` without a subcommand prints root help.
+
+## Validate your CLI
+
+Keep the spec in a module that does not call `CLI.run`, and import it from the executable and a spec test:
+
+```ts
+import { test } from "vitest";
+import { testSpec } from "@clo4/cli/testing";
+import { spec } from "../src/spec.ts";
+
+test("CLI spec is valid", testSpec(spec));
+```
+
+The default checks require a `--help` option and a `completion` subcommand, and catch invalid names, defaults and option relationships. See [Validate a spec](https://clo4.net/cli/docs/next/guides/testing).
 
 ## Custom completion
 

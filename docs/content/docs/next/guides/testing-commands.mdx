@@ -7,6 +7,8 @@ Call `CLI.run` with an explicit `argv` to test the command line a user supplies.
 
 [Test the spec](./testing.mdx) separately. A valid definition does not prove that a particular invocation selects the expected action or passes the expected values.
 
+The fixtures below focus on dispatch and omit the surrounding CLI setup. A complete CLI should include `CLI.help` in its root options and `CLI.completion` in its root subcommands.
+
 ## Assert parsed input
 
 This Vitest test exercises a positional argument, an option alias and an inherited flag:

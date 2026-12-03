@@ -16,7 +16,9 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "deploy",
+  subcommands: [CLI.completion],
   options: [
+    CLI.help,
     {
       name: "--mode",
       description: "Build mode",

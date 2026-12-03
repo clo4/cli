@@ -108,7 +108,8 @@ export const usage: Action = ({ help }) => {
 
 /**
  * A subcommand that prints help for its parent, or for the command the names
- * after it lead to from there, so `cli help a b` prints the help of `cli a b`.
+ * after it lead to. This is optional alongside the root's `help` option.
+ * `cli help a b` prints the help of `cli a b`.
  * It reads the names the way the parser reads them in place of `help`. The
  * first name that isn't a subcommand ends the names. `cli help completion
  * zsh` prints the help of the `zsh` subcommand. Help reports an unknown
@@ -190,6 +191,8 @@ function printHelpNames(target: NamesRead, help: ActionInit["help"]): number {
 /**
  * A persistent help option that prints help for the selected command. Its
  * type says what its names are, so `spec` knows them in every command.
+ * Every CLI should include it once in its root options, alongside `completion`
+ * in its root subcommands. Descendants inherit it automatically.
  */
 export const help: Option & { readonly name: readonly ["-h", "--help"]; readonly isPersistent: true } = {
   name: ["-h", "--help"],

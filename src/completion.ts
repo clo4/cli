@@ -12,7 +12,8 @@ const shellNames = ["bash", "zsh", "fish", "powershell", "nushell"] as const;
 
 /**
  * Subcommand that prints an installation script for the requested shell.
- * Without an argument, list supported shells. Add it to the root's `subcommands`.
+ * Without an argument, list supported shells. Every CLI should include it in
+ * its root `subcommands`, alongside `help` in its root options.
  *
  * Generate and load the script at shell startup. The script and its internal
  * completion protocol can change between releases.

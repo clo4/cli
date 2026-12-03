@@ -14,6 +14,8 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "copy",
+  subcommands: [CLI.completion],
+  options: [CLI.help],
   args: [
     { name: "source", description: "File to copy" },
     { name: "destination", description: "Destination path", isOptional: true },
@@ -48,6 +50,8 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "files",
+  subcommands: [CLI.completion],
+  options: [CLI.help],
   args: { name: "file", isVariadic: true },
   action({ args }) {
     console.log(args.join(", "));
@@ -115,6 +119,7 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "serve",
+  subcommands: [CLI.completion],
   args: { name: "root", description: "Folder to serve" },
   options: [
     CLI.help,
@@ -239,7 +244,9 @@ A definition typed as `Spec`, `Subcommand`, `Option` or `Arg` takes any parser, 
 ```ts
 const spec: CLI.Spec = {
   name: "serve",
+  subcommands: [CLI.completion],
   options: [
+    CLI.help,
     {
       name: "--port",
       args: {

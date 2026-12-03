@@ -18,7 +18,9 @@ const port = CLI.number({ min: 1, max: 65535, int: true });
 
 const spec = CLI.spec({
   name: "serve",
+  subcommands: [CLI.completion],
   options: [
+    CLI.help,
     {
       name: "--port",
       description: "Listen on this port",
@@ -80,8 +82,9 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "demo",
+  subcommands: [CLI.completion],
   args: { name: "input" },
-  options: [{ name: "--version", action: () => console.log("1.0.0") }],
+  options: [CLI.help, { name: "--version", action: () => console.log("1.0.0") }],
   action({ args: [input] }) {
     console.log(input);
   },
@@ -113,8 +116,9 @@ import * as CLI from "@clo4/cli";
 
 const spec = CLI.spec({
   name: "demo",
-  options: [{ name: "--verbose", isPersistent: true }],
+  options: [CLI.help, { name: "--verbose", isPersistent: true }],
   subcommands: [
+    CLI.completion,
     {
       name: "build",
       args: [{ name: "source" }, { name: "destination", isOptional: true }],

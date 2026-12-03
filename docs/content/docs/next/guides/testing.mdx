@@ -82,7 +82,7 @@ If the ambiguity is intentional, set `allowMatchingSubcommandPrefixAndArgs: true
 
 By default, the root needs a `--help` option and a `completion` subcommand, such as `CLI.help` and `CLI.completion`. A copy of either, or your own option or subcommand with that name, counts.
 
-Set `allowNoHelpOption: true` or `allowNoCompletionCommand: true` to leave one out.
+Every CLI should include both. Leave `allowNoHelpOption` and `allowNoCompletionCommand` off for a normal CLI. Set one to `true` only when omitting that built-in is an intentional design choice.
 
 ## What gets checked
 
