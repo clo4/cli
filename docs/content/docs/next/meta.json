@@ -17,6 +17,7 @@
     "concepts/help-and-completion",
     "concepts/parser-settings",
     "---Guides---",
+    "guides/setting-up-a-project",
     "guides/organizing-commands",
     "guides/loading-commands",
     "guides/testing",

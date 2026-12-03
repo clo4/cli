@@ -17,6 +17,8 @@ The package uses ECMAScript modules and has no runtime dependencies. Type infere
 
 ## A complete CLI
 
+Follow [Set up a CLI project](./guides/setting-up-a-project.mdx) for project structure, a spec test, application output and initialization.
+
 Save this example as `demo.ts` in a project with `"type": "module"` in `package.json`. Node.js 24 or later can [run this TypeScript directly](https://nodejs.org/api/typescript.html#type-stripping).
 
 ```ts
@@ -101,6 +103,8 @@ Global flags:
 The `template: "folders"` fields tell completion to suggest directories. They do not require a path to exist. Your action handles that validation.
 
 ## Where to go next
+
+The installed npm package includes TypeScript source in `src/` and this documentation as Markdown in `dist/docs/`. These files match the installed code. Use `console.log` or `process.stdout.write` for application output.
 
 [Options](./concepts/options.mdx) explains named inputs and how an action reads them. [Arguments](./concepts/arguments.mdx) covers positional inputs, and how a parser turns a typed value into a number or one of a few choices. [Commands](./concepts/subcommands.mdx) explains command trees and inherited options.
 

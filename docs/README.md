@@ -1,5 +1,9 @@
 # Site
 
+## Package documentation
+
+`pnpm build` at the repository root generates `dist/docs/` from `content/docs/next`. The npm package ships those Markdown pages with the source built from the same checkout. Local links and explicit heading anchors are preserved. Edit the MDX pages rather than the generated files.
+
 ## Releasing
 
 `pnpm version` releases the docs with the package. Run it from the repository root:

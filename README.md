@@ -14,6 +14,8 @@ The package is ESM-only. Type inference requires TypeScript 6.0 or later.
 
 ## Example
 
+Follow [Set up a CLI project](https://clo4.net/cli/docs/next/guides/setting-up-a-project) for project structure, a spec test, application output and initialization.
+
 Save this as `demo.ts` in a project with `"type": "module"` in `package.json`. Run it with Node.js 24 or later using its [built-in TypeScript support](https://nodejs.org/api/typescript.html#type-stripping).
 
 ```ts
@@ -105,6 +107,8 @@ Attach a suggester to the argument it completes. This option asks application co
 Add `CLI.completion` to the root's subcommands. Generate and load its script at shell startup so completion stays matched to the installed CLI. See [Install shell completion](https://clo4.net/cli/docs/next/guides/install-completion) for shell configuration and [Help and completion](https://clo4.net/cli/docs/next/concepts/help-and-completion) for suggester details.
 
 ## Documentation
+
+The installed package includes [TypeScript source](./src/index.ts) and [documentation for this version](./dist/docs/README.md). Use these local files when building a CLI so the guidance matches the installed library. Application output uses `console.log` or `process.stdout.write`.
 
 Read the [introduction](https://clo4.net/cli/docs/next) or go directly to a topic:
 

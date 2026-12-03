@@ -1,0 +1,76 @@
+---
+title: Set up a CLI project
+description: Include help and completion, separate the entry file, and validate your spec.
+---
+
+The installed package includes documentation and TypeScript source for that version. Start with `node_modules/@clo4/cli/dist/docs/README.md` when looking up usage, and inspect `node_modules/@clo4/cli/src/` for behavior and types. This keeps the guidance matched to the code your project uses.
+
+## Define the spec
+
+Every CLI should include `CLI.help` once in its root `options` and `CLI.completion` once in its root `subcommands`. The help option is global and inherited by every descendant. `CLI.helpCommand` is an optional additional way to access help.
+
+Keep the spec in a module that can be imported without executing the CLI:
+
+```ts
+// src/spec.ts
+import * as CLI from "@clo4/cli";
+
+export const spec = CLI.spec({
+  name: "demo",
+  description: "A small CLI",
+  options: [CLI.help],
+  subcommands: [CLI.completion],
+  action() {
+    console.log("Hello");
+  },
+});
+```
+
+`CLI.spec` and `CLI.command` return their objects unchanged. Built-ins are ordinary objects that you add explicitly.
+
+## Run the CLI
+
+Call `CLI.run(spec)` from a separate entry file:
+
+```ts
+// src/main.ts
+import * as CLI from "@clo4/cli";
+import { spec } from "./spec.ts";
+
+CLI.run(spec);
+```
+
+In a project with `"type": "module"`, Node.js 24 or later can run this TypeScript directly:
+
+```sh
+node src/main.ts
+node src/main.ts --help
+node src/main.ts completion zsh
+```
+
+The last command prints a shell completion script. [Install shell completion](./install-completion.mdx) explains how to load it at shell startup.
+
+## Validate the spec
+
+Add a spec test using `testSpec` from `@clo4/cli/testing`:
+
+```ts
+// test/spec.test.ts
+import { test } from "vitest";
+import { testSpec } from "@clo4/cli/testing";
+import { spec } from "../src/spec.ts";
+
+test("CLI spec is valid", testSpec(spec));
+```
+
+`testSpec(spec)` returns an async function. Return or await `testSpec(spec)()` when calling it inside another test callback.
+
+The default checks require help and completion. Leave `allowNoHelpOption` and `allowNoCompletionCommand` off for a normal CLI; enable one only when omitting that built-in is intentional. [Validate a spec](./testing.mdx) describes the remaining checks.
+
+## Write application actions
+
+Use `console.log` for ordinary output and `process.stdout.write` when controlling formatting. Throw an `Error` to report a failure through `CLI.run`, or call `CLI.printError` and return a nonzero exit code. [Actions](../concepts/actions.mdx) covers inputs, errors and exit codes.
+
+Put application initialization inside actions so help and completion requests can run without it. Work at module scope also runs during dynamic completion callbacks. [Load commands on demand](./loading-commands.mdx) explains how to defer command imports and construction.
+
+Before extending the CLI, read the guide for [command modules](./organizing-commands.mdx), [argument parsers](../concepts/parsers.mdx) or [dynamic completion](./suggest-values.mdx).

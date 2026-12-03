@@ -1,4 +1,13 @@
 /**
+ * Build a CLI with `spec`, `run`, `help` and `completion`.
+ * Every CLI should include `help` in its root options and `completion` in its
+ * root subcommands. `help` is inherited by every descendant command.
+ * Use `console.log` or `process.stdout.write` for application output.
+ *
+ * Bundled documentation: `../dist/docs/README.md`.
+ * Project setup: `../dist/docs/guides/setting-up-a-project.md`.
+ * The package includes the TypeScript implementation in `src/`.
+ *
  * The default export contains the same runtime values as the named exports.
  *
  * @module cli

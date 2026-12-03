@@ -22,7 +22,8 @@
     "url": "git+https://github.com/clo4/cli.git"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
   "type": "module",
   "exports": {
@@ -47,7 +48,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "tsdown && node scripts/package-docs.mjs",
     "build:bench": "tsdown --config tsdown.bench.config.ts",
     "bench": "pnpm build && pnpm build:bench && node bench/dist/run.js",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.bench.json --noEmit",
@@ -61,7 +62,7 @@
     "preversion": "pnpm verify",
     "version": "pnpm --filter docs release && pnpm fmt && pnpm --filter docs check && git add --all docs",
     "postversion": "node scripts/after-version.mjs",
-    "prepack": "node scripts/readme-links.mjs released",
+    "prepack": "pnpm build && node scripts/readme-links.mjs released",
     "postpack": "node scripts/readme-links.mjs next"
   },
   "devDependencies": {
