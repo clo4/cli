@@ -29,3 +29,33 @@ export function nuQuote(value: string): string {
 export function startsWithAnyCase(value: string, word: string): boolean {
   return value.slice(0, word.length).toLowerCase() === word.toLowerCase();
 }
+
+/**
+ * The version of the protocol between the completion scripts and the
+ * `completion complete` callback: the flags and environment a script gives
+ * it, and the lines and exit codes it gives back. Bump it with any change to
+ * either, since a saved script keeps the protocol it was generated with.
+ *
+ * However the protocol changes, these stay the same, so a script of any
+ * protocol can tell that it's out of date:
+ *
+ * - The script runs `<cli> completion complete`.
+ * - It sets `SHELL_COMPLETION_PROTOCOL` to its protocol, and
+ *   `SHELL_COMPLETION_GENERATOR` to its shell.
+ * - For a script of another protocol, the callback exits with
+ *   {@link outdatedExitCode} and prints a message as its only line. It prints
+ *   nothing to a script that doesn't set the variable, from before there was
+ *   a protocol, which would offer every line it read as a completion.
+ */
+export const completionProtocol = 1;
+
+/** The callback's exit code for a script of another protocol. See {@link completionProtocol}. */
+export const outdatedExitCode = 3;
+
+/**
+ * The callback's exit code for a script generated for another version of the
+ * CLI, the root's `version`, which the script sets in
+ * `SHELL_COMPLETION_CLI_VERSION`. The first line is a message, and the
+ * completions follow as usual. Part of protocol 1.
+ */
+export const versionMismatchExitCode = 4;

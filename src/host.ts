@@ -1,9 +1,10 @@
 /**
  * What the library asks of the environment it runs in: the command line,
- * where output goes, the exit code, and the file system for completing
- * paths. In Node, each comes from `process` and `node:fs`. Anywhere else,
- * like a browser, output goes to the console, and there's no command line,
- * exit code or file system.
+ * the environment variables completion scripts set, where output goes, the
+ * exit code, and the file system for completing paths. In Node, each comes
+ * from `process` and `node:fs`. Anywhere else, like a browser, output goes to
+ * the console, and there's no command line, environment, exit code or file
+ * system.
  *
  * Nothing else in the library reads `process`.
  *
@@ -23,6 +24,7 @@ interface NodeFs {
 
 interface NodeProcess {
   argv: readonly string[];
+  env: Record<string, string | undefined>;
   exitCode?: number | string | undefined;
   platform: string;
   getBuiltinModule?(id: "node:fs"): NodeFs;
@@ -76,6 +78,9 @@ function write(fd: 1 | 2, text: string): void {
 export const host = {
   /** The command line after the program's name. */
   argv: (): readonly string[] => node?.argv.slice(2) ?? [],
+
+  /** The environment variable `name`, or undefined if it isn't set. */
+  env: (name: string): string | undefined => node?.env[name],
 
   /** Set the code the process exits with. */
   setExitCode(code: number): void {

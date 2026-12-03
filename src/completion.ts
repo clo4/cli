@@ -37,7 +37,7 @@ export const completion: Subcommand = {
       name: "complete",
       description: "Resolve completion candidates for a partial command line",
       hidden: true,
-      loadSpec: () => import("./completion/runtime.js").then((module) => module.completeCommand),
+      loadSpec: () => import("./completion/runtime.js").then((module) => module.callbackCommand()),
     },
     {
       name: "bash",
