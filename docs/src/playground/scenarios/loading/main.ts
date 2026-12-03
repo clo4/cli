@@ -8,12 +8,12 @@ export const spec = CLI.spec({
     {
       name: "remote",
       description: "Manage remotes",
-      loadSpec: () => import("./remote.ts").then((module) => module.default),
+      loadSpec: async () => (await import("./remote.ts")).default,
     },
     {
       name: "config",
       description: "Read and change settings",
-      loadSpec: () => import("./config.ts").then((module) => module.default),
+      loadSpec: async () => (await import("./config.ts")).default,
     },
     CLI.helpCommand,
     CLI.completion,

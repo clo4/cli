@@ -33,11 +33,7 @@ export const spec = CLI.spec({
           args: {
             name: "count",
             default: "4",
-            parse: CLI.number({
-              min: 1,
-              max: 64,
-              int: true,
-            }),
+            parse: CLI.number({ min: 1, max: 64, int: true }),
           },
         },
       ],

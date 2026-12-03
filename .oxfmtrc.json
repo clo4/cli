@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "printWidth": 110,
-  "ignorePatterns": ["**/node_modules/**", "**/dist/**"],
+  "ignorePatterns": ["**/node_modules/**", "**/dist/**", "docs/src/playground/scenarios/**"],
   "overrides": [
     {
       "files": ["**/*.md"],

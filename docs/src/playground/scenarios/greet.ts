@@ -27,9 +27,14 @@ export const spec = CLI.spec({
   ],
   subcommands: [CLI.completion],
   action({ args: [name], options }) {
-    const greeting = `Hello, ${name}!`;
-    for (let i = 0; i < options.get("--times"); i++) {
-      console.log(options.has("--shout") ? greeting.toUpperCase() : greeting);
+    const doShout = options.has("--shout");
+    const times = options.get("--times");
+    let greeting = `Hello, ${name}!`;
+    if (doShout) {
+      greeting = greeting.toUpperCase();
+    }
+    for (let i = 0; i < times; i++) {
+      console.log(greeting);
     }
   },
 });

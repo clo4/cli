@@ -17,8 +17,9 @@ export default CLI.command({
         },
       ],
       action({ args: [url], options }) {
+        const doFetch = options.has("--fetch");
         console.log(`Added ${url}`);
-        if (options.has("--fetch")) {
+        if (doFetch) {
           console.log("Fetching...");
         }
       },

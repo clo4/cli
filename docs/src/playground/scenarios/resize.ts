@@ -15,7 +15,8 @@ export const spec = CLI.spec({
       isRequired: true,
       args: {
         name: "size",
-        parse: CLI.seq(CLI.uint.as("width"), "x", CLI.uint.as("height")).asObject(),
+        parse: CLI.seq(CLI.uint.as("width"), "x", CLI.uint.as("height"))
+          .asObject(),
         suggestions: [
           { name: "1920x1080", description: "FHD" },
           { name: "1280x720", description: "HD" },
@@ -36,6 +37,7 @@ export const spec = CLI.spec({
   subcommands: [CLI.completion],
   action({ args: [image], options }) {
     const { width, height } = options.get("--size");
-    console.log(`Resizing ${image} to ${width}x${height} (${options.get("--fit")})`);
+    const fit = options.get("--fit");
+    console.log(`Resizing ${image} to ${width}x${height} (${fit})`);
   },
 });

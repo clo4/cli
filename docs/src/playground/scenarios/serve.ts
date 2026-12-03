@@ -15,11 +15,7 @@ export const spec = CLI.spec({
       args: {
         name: "port",
         default: "8080",
-        parse: CLI.number({
-          min: 1,
-          max: 65535,
-          int: true,
-        }),
+        parse: CLI.number({ min: 1, max: 65535, int: true }),
       },
     },
     {
@@ -34,6 +30,8 @@ export const spec = CLI.spec({
   ],
   subcommands: [CLI.completion],
   action({ args: [root], options }) {
-    console.log(`Serving ${root} on port ${options.get("--port")} in ${options.get("--mode")} mode`);
+    const port = options.get("--port");
+    const mode = options.get("--mode");
+    console.log(`Serving ${root} on port ${port} in ${mode} mode`);
   },
 });
