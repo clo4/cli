@@ -14,6 +14,24 @@ jobs:
       - uses: jdx/mise-action@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
+      # The completion tests skip a shell that isn't installed, so install
+      # every shell they cover, and fail here rather than skip one. The runner
+      # has Bash and PowerShell already.
+      - name: Install shells
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo add-apt-repository -y ppa:fish-shell/release-4
+          sudo apt-get update
+          sudo apt-get install -y zsh fish
+          mise use --global nushell@0.117.0
+      - name: Check shells
+        run: |
+          bash --version | head -n 1
+          zsh --version
+          fish --version
+          nu --version
+          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
       - run: pnpm install --frozen-lockfile
       - run: pnpm verify
       - run: pnpm --filter docs check
